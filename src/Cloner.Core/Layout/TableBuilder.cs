@@ -98,6 +98,18 @@ internal static class TableBuilder
             : BuildMbr(head, layout, sectorSize, identity);
     }
 
+    /// <summary>
+    /// Quedan en la matriz GPT del origen entradas libres para <paramref name="created"/>
+    /// particiones nuevas.
+    /// </summary>
+    public static bool HasFreeGptEntries(GptHeader gpt, IEnumerable<PartitionInfo> partitions, int created)
+    {
+        ArgumentNullException.ThrowIfNull(gpt);
+        ArgumentNullException.ThrowIfNull(partitions);
+        return gpt.EntrySize >= StyleConversion.GptEntrySize
+            && partitions.Count(p => p.Kind != PartitionKind.Extended) + created <= gpt.EntryCount;
+    }
+
     /// <summary>Atributo GPT de las particiones de datos: Windows no les asigna letra de unidad.</summary>
     public const ulong NoDriveLetterAttribute = 0x8000000000000000;
 
@@ -130,6 +142,8 @@ internal static class TableBuilder
             }
         }
 
+        AddCreatedEntries(entries, gpt, layout, identity, sectorSize, provisional);
+
         var header = gpt with
         {
             DiskGuid = identity?.DiskGuid ?? gpt.DiskGuid,
@@ -147,8 +161,58 @@ internal static class TableBuilder
         return new BuiltTable(head, backup);
     }
 
+    /// <summary>
+    /// Particiones nuevas en una GPT que se conserva (la EFI del arranque propio): ocupan las
+    /// primeras entradas libres, así que las del origen mantienen su número. En la tabla
+    /// provisional la EFI figura como de datos, para que Windows la monte y se pueda formatear.
+    /// </summary>
+    private static void AddCreatedEntries(Span<byte> entries, GptHeader gpt, TargetLayout layout, TableIdentity? identity, int sectorSize, bool provisional)
+    {
+        var slot = 0;
+        for (var i = 0; i < layout.Created.Count; i++)
+        {
+            while (slot < gpt.EntryCount && entries.Slice(slot * (int)gpt.EntrySize, 16).IndexOfAnyExcept((byte)0) >= 0)
+            {
+                slot++;
+            }
+
+            if (slot >= gpt.EntryCount || gpt.EntrySize < StyleConversion.GptEntrySize)
+            {
+                throw new CloneException("La tabla GPT del origen no tiene entradas libres para la partición nueva.");
+            }
+
+            var created = layout.Created[i];
+            var type = provisional && created.Kind == PartitionKind.EfiSystem
+                ? new ConvertedType(PartitionTypes.BasicData, 0, "Datos", 0x07)
+                : StyleConversion.TypeFor(created);
+            var unique = identity is not null && i < identity.CreatedGuids.Count ? identity.CreatedGuids[i] : Guid.NewGuid();
+            var entry = entries.Slice(slot * (int)gpt.EntrySize, (int)gpt.EntrySize);
+            entry.Clear();
+            WriteGptEntry(entry, new NewEntry(created.Offset, created.Size, type, unique, Active: false), sectorSize, provisional);
+            slot++;
+        }
+    }
+
+    private static void WriteGptEntry(Span<byte> slot, NewEntry entry, int sectorSize, bool provisional)
+    {
+        entry.Type.GptType.TryWriteBytes(slot);
+        entry.Unique.TryWriteBytes(slot[16..]);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[32..], entry.Offset / sectorSize);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[40..], ((entry.Offset + entry.Size) / sectorSize) - 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(slot[48..], entry.Type.GptAttributes | (provisional ? NoDriveLetterAttribute : 0));
+        var name = entry.Type.GptName.Length > 36 ? entry.Type.GptName[..36] : entry.Type.GptName;
+        System.Text.Encoding.Unicode.GetBytes(name).CopyTo(slot[56..]);
+    }
+
     private static BuiltTable BuildMbr(byte[] head, TargetLayout layout, int sectorSize, TableIdentity? identity)
     {
+        // Arranque propio (BIOS): la partición elegida queda activa y el MBR lleva un código que la
+        // arranque. Se conserva el de Windows; cualquier otro (vacío, o de otro cargador) se sustituye.
+        if (layout.Active is not null && !MbrBootCode.IsMicrosoft(head))
+        {
+            MbrBootCode.Create().CopyTo(head, 0);
+        }
+
         for (var i = 0; i < 4; i++)
         {
             var entry = head.AsSpan(MbrEntries + (i * MbrEntrySize), MbrEntrySize);
@@ -158,6 +222,11 @@ internal static class TableBuilder
             }
 
             var sourceOffset = (long)BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]) * sectorSize;
+            if (layout.Active is { } active)
+            {
+                entry[0] = sourceOffset == active.OffsetBytes ? (byte)0x80 : (byte)0x00;
+            }
+
             var placement = FindPlacement(layout, sourceOffset);
             if (!placement.Moves && !placement.Grows)
             {
@@ -272,15 +341,7 @@ internal static class TableBuilder
         var array = new byte[entriesSectors * sectorSize];
         for (var i = 0; i < entries.Count; i++)
         {
-            var entry = entries[i];
-            var slot = array.AsSpan(i * StyleConversion.GptEntrySize, StyleConversion.GptEntrySize);
-            entry.Type.GptType.TryWriteBytes(slot);
-            entry.Unique.TryWriteBytes(slot[16..]);
-            BinaryPrimitives.WriteInt64LittleEndian(slot[32..], entry.Offset / sectorSize);
-            BinaryPrimitives.WriteInt64LittleEndian(slot[40..], ((entry.Offset + entry.Size) / sectorSize) - 1);
-            BinaryPrimitives.WriteUInt64LittleEndian(slot[48..], entry.Type.GptAttributes | (provisional ? NoDriveLetterAttribute : 0));
-            var name = entry.Type.GptName.Length > 36 ? entry.Type.GptName[..36] : entry.Type.GptName;
-            System.Text.Encoding.Unicode.GetBytes(name).CopyTo(slot[56..]);
+            WriteGptEntry(array.AsSpan(i * StyleConversion.GptEntrySize, StyleConversion.GptEntrySize), entries[i], sectorSize, provisional);
         }
 
         var lastLba = targetSectors - 1;

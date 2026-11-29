@@ -176,6 +176,13 @@ internal sealed class CloneExecutor
                 summary += $" {state.FileErrors.ToString("N0", Culture)} archivos o carpetas no se pudieron copiar; están en el registro.";
             }
 
+            if (plan.OwnBoot != OwnBootKind.None)
+            {
+                summary += state.BootRebuilt
+                    ? " " + CloneText.OwnBootDone(plan.OwnBoot)
+                    : $" Atención: el clon no lleva su propio arranque ({state.BootNote ?? "no se pudo rehacer"}). Conéctalo como segundo disco y usa «Reparar el arranque» en «Discos del equipo».";
+            }
+
             if (state.IdentityNote is not null)
             {
                 summary += $" Atención: después de poner los identificadores definitivos, la tabla del clon cambió. {state.IdentityNote.TrimEnd('.')}. El detalle está en el registro.";
@@ -779,20 +786,39 @@ internal sealed class CloneExecutor
         var windows = finisher.FindWindowsVolume(volumes.Values);
         var converting = plan.Layout.Style is not null;
         var mbrMoves = plan.SourceTable.Gpt is null && plan.Layout.Placements.Any(p => p.Moves);
+        if (windows is null && plan.OwnBoot != OwnBootKind.None)
+        {
+            state.BootNote = "no se encontró la carpeta Windows en el clon";
+            CloneLog.OwnBootFailed(_log, state.BootNote);
+        }
+
         if (windows is not null && (plan.NewIdentity is not null || mbrMoves || converting))
         {
             Say("Rehaciendo el arranque del clon");
             var uefi = plan.TargetStyle == PartitionStyle.Gpt;
 
             // UEFI arranca de la partición EFI (la del origen o la nueva); BIOS, de la activa, que
-            // al convertir a MBR es la de Windows.
+            // al convertir a MBR, o con el arranque propio, es la de Windows.
             long? systemOffset = uefi
                 ? plan.Layout.Placements.FirstOrDefault(p => p.Partition.Kind == PartitionKind.EfiSystem)?.TargetOffset ?? createdEfi?.Offset
-                : plan.Layout.Placements.FirstOrDefault(p => converting ? p.Partition.ContainsWindows : p.Partition.IsActive)?.TargetOffset;
+                : plan.Layout.Active is { } active
+                    ? plan.Layout.Find(active)?.TargetOffset
+                    : plan.Layout.Placements.FirstOrDefault(p => converting ? p.Partition.ContainsWindows : p.Partition.IsActive)?.TargetOffset;
             var system = systemOffset is { } offset && volumes.TryGetValue(offset, out var path) ? path : windows;
             var map = MountedDevices.Map(head, plan.SourceTable, plan.Layout, plan.NewIdentity, sectorSize);
-            finisher.RepairBoot(new BootRepair(windows, system, uefi, map));
-            CloneLog.BootRepaired(_log, map.Count);
+            try
+            {
+                finisher.RepairBoot(new BootRepair(windows, system, uefi, map));
+                state.BootRebuilt = true;
+                CloneLog.BootRepaired(_log, map.Count);
+            }
+            catch (Exception ex) when (plan.OwnBoot != OwnBootKind.None && ex is CloneException or IOException or UnauthorizedAccessException)
+            {
+                // Los datos del clon están completos: se termina igual (con su tabla definitiva) y
+                // el resultado dice que el arranque queda por reparar.
+                state.BootNote = ex.Message.TrimEnd('.');
+                CloneLog.OwnBootFailed(_log, state.BootNote);
+            }
         }
 
         if (temporary)
@@ -1126,6 +1152,7 @@ internal sealed class CloneExecutor
             TargetComplete = state.TargetComplete,
             Verified = state.Verified,
             TargetLeftOffline = state.LeftOffline && outcome == CloneOutcome.Succeeded,
+            BootRebuilt = state.BootRebuilt && outcome == CloneOutcome.Succeeded,
             BytesWritten = state.BytesWritten,
             Elapsed = _time.GetElapsedTime(started),
             DataHash = state.DataHash,
@@ -1210,6 +1237,12 @@ internal sealed class CloneExecutor
 
         /// <summary>Qué cambió en la tabla definitiva después de escribirla, si cambió.</summary>
         public string? IdentityNote { get; set; }
+
+        /// <summary>Se rehízo el arranque del clon con bcdboot.</summary>
+        public bool BootRebuilt { get; set; }
+
+        /// <summary>Por qué no se pudo hacer el arranque propio del clon, si falló.</summary>
+        public string? BootNote { get; set; }
     }
 
     private readonly record struct Chunk(AlignedBuffer Buffer, int Length, long Offset, bool IsClear, string Item);

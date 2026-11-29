@@ -42,6 +42,25 @@ public enum CloneMode
     UsedBlocks,
 }
 
+/// <summary>
+/// Arranque propio que recibe el clon de un Windows que arranca desde otro disco (su partición EFI,
+/// o la activa en MBR, está en otro disco del equipo).
+/// </summary>
+public enum OwnBootKind
+{
+    /// <summary>No hace falta, o no se puede: el clon se copia con el arranque que tenga.</summary>
+    None,
+
+    /// <summary>GPT sin partición EFI: se crea una detrás de las particiones y se llena con bcdboot (UEFI).</summary>
+    NewEfi,
+
+    /// <summary>GPT con una partición EFI que no es la que usa el equipo: se rehace su arranque con bcdboot (UEFI).</summary>
+    ExistingEfi,
+
+    /// <summary>MBR: la partición de Windows queda activa y se rehace su arranque en ella con bcdboot (BIOS).</summary>
+    ActiveWindows,
+}
+
 /// <summary>Tipo de operación de un paso del plan.</summary>
 public enum CloneStepKind
 {
@@ -134,6 +153,12 @@ public sealed record ClonePlan
 
     /// <summary>Identificadores nuevos del clon (RF-18), o nulo si conserva los del origen.</summary>
     public TableIdentity? NewIdentity { get; init; }
+
+    /// <summary>
+    /// Arranque propio del clon de un Windows que arranca desde otro disco. Lleva siempre
+    /// identificadores nuevos (<see cref="NewIdentity"/>) y se rehace con bcdboot al terminar.
+    /// </summary>
+    public OwnBootKind OwnBoot { get; init; }
 
     /// <summary>Estilo de la tabla del clon: el del origen o el de la conversión (RF-17).</summary>
     public PartitionStyle TargetStyle => Layout.Style ?? Source.PartitionStyle;

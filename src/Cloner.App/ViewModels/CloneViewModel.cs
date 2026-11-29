@@ -439,7 +439,8 @@ public sealed partial class CloneViewModel : ObservableObject
             : ["El disco no tiene particiones, pero todo lo que contenga se sobrescribirá."];
         CopySummary = $"{CloneText.CopyAmount(plan)}. "
             + (plan.Options.Verify ? "Al terminar se comprobará que el destino coincide." : "No se verificará al terminar.")
-            + $" Tabla de particiones del destino: {CloneText.TableStyle(plan)}.";
+            + $" Tabla de particiones del destino: {CloneText.TableStyle(plan)}."
+            + (CloneText.OwnBoot(plan) is { } boot ? " " + boot : string.Empty);
         Warnings = plan.Warnings;
         LayoutLines = CloneText.Layout(plan);
         ConfirmText = $"Entiendo que se borrará todo el contenido del disco {plan.Target.Number}.";
@@ -493,6 +494,11 @@ public sealed partial class CloneViewModel : ObservableObject
             new("Duración", CloneText.Duration(result.Elapsed)),
             new("Datos copiados", ByteSize.Format(result.BytesWritten, Culture)),
         };
+        if (result.BootRebuilt)
+        {
+            details.Add(new PropertyRow("Arranque del clon", "Rehecho con bcdboot"));
+        }
+
         if (result.DataHash is not null)
         {
             details.Add(new PropertyRow("Huella de lo copiado", result.DataHash));

@@ -61,6 +61,14 @@ internal static class MbrBootCode
         0xEA, 0x00, 0x7C, 0x00, 0x00, // jmp 0000:7C00
     ];
 
+    /// <summary>
+    /// El sector 0 lleva el código de arranque MBR de Microsoft (el que escribe Windows al instalarse
+    /// o «bootsect /nt60»), reconocible por sus mensajes de error. Ese se conserva; uno vacío o de
+    /// otro cargador no arrancaría la partición activa.
+    /// </summary>
+    public static bool IsMicrosoft(ReadOnlySpan<byte> sector) =>
+        sector.Length >= Length && sector[..Length].IndexOf("Invalid partition table"u8) >= 0;
+
     /// <summary>Los 440 bytes del código, con el resto a cero.</summary>
     public static byte[] Create()
     {

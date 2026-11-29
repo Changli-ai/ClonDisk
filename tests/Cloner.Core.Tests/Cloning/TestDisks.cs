@@ -386,7 +386,18 @@ internal sealed class FakeFinisher : ITargetFinisher
     public string? FindWindowsVolume(IEnumerable<string> volumePaths) =>
         WindowsAt is { } offset && volumePaths.Contains(VolumeAt(offset)) ? VolumeAt(offset) : null;
 
-    public void RepairBoot(BootRepair repair) => Repairs.Add(repair);
+    /// <summary>Si no es nula, rehacer el arranque falla con esta excepción (como un bcdboot que falla).</summary>
+    public Exception? RepairFailure { get; set; }
+
+    public void RepairBoot(BootRepair repair)
+    {
+        if (RepairFailure is not null)
+        {
+            throw RepairFailure;
+        }
+
+        Repairs.Add(repair);
+    }
 
     public List<(string Windows, string System, bool Uefi, byte[] Identity)> InPlaceRepairs { get; } = [];
 

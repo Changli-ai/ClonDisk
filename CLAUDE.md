@@ -635,8 +635,37 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
     Probado con `DiskPreparationTests` (VHD con EFI y NTFS: queda una sola NTFS con letra y sin EFI;
     un disco cambiado no se toca) y 202 pruebas unitarias.
   - El clonado no necesita limpiar antes el destino: ya borra su tabla al empezar (como «clean»).
-    Pendiente: que el clon de un Windows cuyo arranque está en otro disco lleve un arranque propio
-    (rehacer su EFI con bcdboot), sin depender de «Reparar el arranque».
+  - **Arranque propio (29/11/2026, sin publicar).** El clon de un Windows en uso cuyo arranque está
+    en otro disco (`ContainsWindows` sin `ContainsBootLoader`) sale con su propio arranque
+    (`ClonePlanner.PlanOwnBoot`, `ClonePlan.OwnBoot`/`OwnBootKind`):
+    - GPT sin EFI (`NewEfi`): una EFI de 100 MiB **detrás de las particiones**
+      (`LayoutPlanner.Plan(appendEfi: true)`; con «ampliar», la principal crece hasta ella). Va en la
+      primera entrada libre de la GPT del origen (`TableBuilder.AddCreatedEntries`), así que las demás
+      conservan su número; en la tabla provisional figura como de datos y sin letra, se formatea en
+      FAT32 y la definitiva la marca como EFI. No se crea MSR (Windows no la necesita). Si no cabe
+      sin reducir alguna partición que no hubiera que reducir ya (lo que obligaría a copiar C:
+      archivo a archivo), o sector a sector, o la GPT no tiene entradas libres, no se hace: el plan lo
+      avisa con el tamaño de destino necesario. Con un destino igual de grande y lleno (dos discos
+      idénticos) no cabe; posible mejora: reducir la NTFS del clon ya copiado y crear ahí la EFI.
+    - GPT con una EFI propia que no es la del arranque en uso (`ExistingEfi`): se conserva y se rehace.
+    - MBR (`ActiveWindows`): `TargetLayout.Active` deja activa la partición de Windows (las demás no)
+      y el MBR conserva el código de Windows (`MbrBootCode.IsMicrosoft`, por sus mensajes) o recibe
+      el de ClonDisk; bcdboot en modo BIOS sobre ella. Con particiones lógicas no se hace.
+    - En los tres, **identificadores nuevos forzados** (como en la conversión): bcdboot guarda en el
+      BCD la identidad de las particiones y se ejecuta con el clon en línea; con los del origen la
+      copia usa unos provisionales y el BCD apuntaría a ellos. El plan lo explica y avisa de WinRE
+      («reagentc /enable») y de que, con el disco del arranque viejo conectado, el equipo puede
+      seguir arrancando desde él. Al convertir (RF-17) no hace falta: la conversión ya lo rehace.
+    - Si bcdboot falla (o no aparece la carpeta Windows en el clon), el clonado termina igual, con su
+      tabla definitiva, y el resultado pide «Reparar el arranque». `CloneResult.BootRebuilt` lo
+      muestra en la interfaz («Arranque del clon») y en la CLI.
+    - Probado con 13 pruebas unitarias (215 en total) y `OwnBootTests` de integración, que pasa como
+      administrador junto con las otras 26 (29/11/2026, 22 min) (VHD con una
+      NTFS con `Windows\System32\config\SYSTEM` falso y sin EFI → clon con EFI FAT32 en la tabla
+      esperada; registra la llamada a bcdboot en vez de ejecutarla, porque con un Windows de mentira
+      fallaría y en un equipo UEFI podría tocar las entradas del firmware). **Sin probar:** bcdboot
+      real sobre la EFI nueva, el arranque de un clon así en hardware real (UEFI y BIOS) y el código
+      de arranque MBR propio; las hará el usuario.
 - `IDiskAccess`/`IBlockDevice` se sustituyen en las pruebas por discos en memoria
   (`MemoryDisk`) o archivos (`DiskDevice.OpenFile`), que recorren la misma E/S sin caché.
 - `Devices/DiskDevice` usa CsWin32 solo para funciones y constantes; las estructuras de los

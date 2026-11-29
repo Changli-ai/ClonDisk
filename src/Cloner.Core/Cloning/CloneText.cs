@@ -25,6 +25,28 @@ public static class CloneText
         "Si el clon no arranca (por ejemplo, con el error 0xc000000e), conéctalo de nuevo junto al original y usa «Reparar el arranque» en «Discos del equipo».",
     ];
 
+    /// <summary>Resumen de lo que se hizo para que el clon de un Windows que arrancaba desde otro disco arranque solo.</summary>
+    public static string OwnBootDone(OwnBootKind boot) => boot switch
+    {
+        OwnBootKind.NewEfi => "El clon lleva su propio arranque: se le ha creado una partición EFI y se ha rehecho su arranque (UEFI).",
+        OwnBootKind.ExistingEfi => "El clon lleva su propio arranque: se ha rehecho el de su partición EFI (UEFI).",
+        OwnBootKind.ActiveWindows => "El clon lleva su propio arranque: su partición de Windows es la activa y se ha rehecho su arranque en ella (BIOS).",
+        _ => string.Empty,
+    };
+
+    /// <summary>Cómo arrancará el clon, para el resumen del plan; nulo si no se rehace su arranque.</summary>
+    public static string? OwnBoot(ClonePlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return plan.OwnBoot switch
+        {
+            OwnBootKind.NewEfi => "Arranque del clon: propio, en una partición EFI nueva (UEFI), con identificadores nuevos.",
+            OwnBootKind.ExistingEfi => "Arranque del clon: propio, se rehace el de su partición EFI (UEFI), con identificadores nuevos.",
+            OwnBootKind.ActiveWindows => "Arranque del clon: propio, desde su partición de Windows marcada como activa (BIOS), con identificadores nuevos.",
+            _ => null,
+        };
+    }
+
     public static string Phase(ClonePhase phase) => phase switch
     {
         ClonePhase.Preparing => "Preparando",
@@ -125,7 +147,8 @@ public static class CloneText
                 ? $", se mueve de {ByteSize.Format(partition.OffsetBytes, Culture)} a {ByteSize.Format(placement.TargetOffset, Culture)} del inicio"
                 : string.Empty;
             var files = placement.Shrinks ? ", se copia archivo a archivo" : string.Empty;
-            return $"Partición {partition.Number} ({name}): {size}{position}{files}";
+            var active = plan.Layout.Active == partition ? ", queda como activa (arranque)" : string.Empty;
+            return $"Partición {partition.Number} ({name}): {size}{position}{files}{active}";
         });
         return created.Concat(placements).ToList();
     }

@@ -51,7 +51,7 @@ internal static class ClonePlanner
 
         if (problems.Count > 0 || sourceTable is null)
         {
-            return new ClonePlanResult { Problems = problems, Warnings = BuildWarnings(source, target, [], TargetLayout.Same(source.Partitions), newIdentifiers: false) };
+            return new ClonePlanResult { Problems = problems, Warnings = BuildWarnings(source, target, [], TargetLayout.Same(source.Partitions), newIdentifiers: false, [], forcedIdentifiers: false) };
         }
 
         // RF-13, RF-16, RF-18: distribución e identificadores del destino.
@@ -65,8 +65,18 @@ internal static class ClonePlanner
             problems.Add("El destino es más pequeño y hay que reducir particiones, lo que no es posible copiando sector a sector. Usa la copia inteligente.");
         }
 
-        // Una tabla de otro estilo lleva siempre identificadores nuevos.
-        var identity = (options.NewIdentifiers || converting) && sourceTable.Style != PartitionStyle.Raw
+        // Un Windows que arranca desde otro disco recibe en el clon su propio arranque.
+        var bootNotes = new List<string>();
+        var ownBoot = OwnBootKind.None;
+        if (problems.Count == 0)
+        {
+            (layout, ownBoot) = PlanOwnBoot(source, target, sourceTable, options, converting, layout, layoutWarnings, bootNotes);
+        }
+
+        // Una tabla de otro estilo, o un arranque que se rehace en el clon, lleva siempre
+        // identificadores nuevos (ver PlanOwnBoot).
+        var forcedIdentifiers = !options.NewIdentifiers && ownBoot != OwnBootKind.None;
+        var identity = (options.NewIdentifiers || converting || ownBoot != OwnBootKind.None) && sourceTable.Style != PartitionStyle.Raw
             ? TableIdentity.CreateNew(targetStyle, source.Partitions, layout.Created.Count)
             : null;
         var rebuild = layout.Changes || identity is not null;
@@ -74,7 +84,7 @@ internal static class ClonePlanner
         var steps = rebuild
             ? BuildRebuiltSteps(source, target.SizeBytes, sourceTable, layout, environment, options)
             : BuildSteps(source, target.SizeBytes, sourceTable, environment, options, problems);
-        var warnings = BuildWarnings(source, target, steps, layout, identity is not null);
+        var warnings = BuildWarnings(source, target, steps, layout, identity is not null, bootNotes, forcedIdentifiers);
         warnings.AddRange(layoutWarnings);
         if (problems.Count > 0)
         {
@@ -94,6 +104,7 @@ internal static class ClonePlanner
             AdjustsGpt = targetStyle == PartitionStyle.Gpt && (target.SizeBytes > source.SizeBytes || rebuild),
             Layout = rebuild ? layout : TargetLayout.Same(source.Partitions),
             NewIdentity = identity,
+            OwnBoot = ownBoot,
             Warnings = warnings,
             SourceTable = sourceTable,
         };
@@ -105,6 +116,124 @@ internal static class ClonePlanner
     internal static bool SupportsSnapshots(string? fileSystem) =>
         string.Equals(fileSystem, "NTFS", StringComparison.OrdinalIgnoreCase)
         || string.Equals(fileSystem, "ReFS", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Arranque propio para el clon de un Windows que arranca desde otro disco (su EFI, o la
+    /// partición activa, está en otro disco del equipo). Sin él, el clon no arrancaría solo.
+    /// <list type="bullet">
+    /// <item>GPT sin EFI: se añade una de 100 MiB detrás de las particiones, si cabe sin reducir
+    /// ninguna que no hubiera que reducir ya (eso obligaría a copiar archivo a archivo).</item>
+    /// <item>GPT con una EFI propia: se conserva, pero su BCD puede apuntar a otra partición, así
+    /// que se rehace.</item>
+    /// <item>MBR: la partición de Windows queda activa y con un código de arranque en el MBR.</item>
+    /// </list>
+    /// En los tres casos bcdboot rehace el arranque con el clon montado, y el clon recibe
+    /// identificadores nuevos: bcdboot guarda en el BCD la identidad de las particiones (GUID en
+    /// GPT, firma y posición en MBR), y la que tienen mientras el clon está en línea es la
+    /// definitiva solo si son nuevos. Con los del origen, la copia usa unos provisionales (Windows
+    /// cambiaría los repetidos, prueba real del 18/11/2026) y el BCD quedaría apuntando a ellos.
+    /// Con la conversión de la tabla (RF-17) no hace falta: ya rehace el arranque.
+    /// </summary>
+    private static (TargetLayout Layout, OwnBootKind Boot) PlanOwnBoot(
+        DiskInfo source,
+        DiskInfo target,
+        PartitionTableInfo table,
+        CloneOptions options,
+        bool converting,
+        TargetLayout layout,
+        List<string> layoutWarnings,
+        List<string> notes)
+    {
+        if (!source.ContainsWindows || source.ContainsBootLoader || table.Style == PartitionStyle.Raw)
+        {
+            return (layout, OwnBootKind.None);
+        }
+
+        const string Elsewhere = "El arranque de este Windows está en otro disco del equipo";
+        if (converting)
+        {
+            notes.Add($"{Elsewhere}; al convertir la tabla, el clon recibe su propio arranque.");
+            return (layout, OwnBootKind.None);
+        }
+
+        var windows = source.Partitions.FirstOrDefault(p => p.ContainsWindows);
+        const string WithoutBoot = "El clon se copia sin arranque propio y no arrancará solo";
+        if (windows is null)
+        {
+            notes.Add($"{Elsewhere}, pero no se encuentra su partición de Windows. {WithoutBoot}: conéctalo como segundo disco a un equipo que funcione y usa «Reparar el arranque».");
+            return (layout, OwnBootKind.None);
+        }
+
+        OwnBootKind boot;
+        if (table.Gpt is { } gpt)
+        {
+            if (source.Partitions.Any(p => p.Kind == PartitionKind.EfiSystem))
+            {
+                boot = OwnBootKind.ExistingEfi;
+                notes.Add($"{Elsewhere}: la partición EFI de este disco no es la que usa el equipo y su arranque puede apuntar a otra partición. "
+                    + "Al terminar la copia se rehace el arranque de la EFI del clon con bcdboot (UEFI), para que arranque por sí solo.");
+            }
+            else
+            {
+                var problems = new List<string>();
+                var warnings = new List<string>();
+                var withEfi = TableBuilder.HasFreeGptEntries(gpt, source.Partitions, 1)
+                    ? LayoutPlanner.Plan(source, target, table, options.Sizing, options.Alignment, problems, warnings, appendEfi: true)
+                    : null;
+                var shrinksMore = withEfi is not null && withEfi.Placements.Any(p => p.Shrinks)
+                    && (!layout.Placements.Any(p => p.Shrinks) || options.Mode == CloneMode.SectorBySector);
+                if (withEfi is null || problems.Count > 0 || shrinksMore || withEfi.Created.Count != 1)
+                {
+                    var needed = NeededForEfi(layout, target, gpt);
+                    notes.Add(withEfi is null
+                        ? $"{Elsewhere} y la tabla GPT del origen no tiene entradas libres para una partición EFI propia. {WithoutBoot}."
+                        : $"{Elsewhere} (su partición EFI no está en este disco) y en el destino no cabe una partición EFI propia de {Size(StyleConversion.EfiBytes)} sin reducir particiones. "
+                            + $"{WithoutBoot}; para que la lleve, elige un destino de al menos {Size(needed)}.");
+                    return (layout, OwnBootKind.None);
+                }
+
+                layout = withEfi;
+                layoutWarnings.Clear();
+                layoutWarnings.AddRange(warnings);
+                boot = OwnBootKind.NewEfi;
+                notes.Add($"{Elsewhere} (su partición EFI no está en este disco). Para que el clon arranque por sí solo se le crea una partición EFI de {Size(withEfi.Created[0].Size)} (FAT32) detrás de las particiones "
+                    + "y, al terminar la copia, se rehace su arranque en ella con bcdboot (UEFI).");
+            }
+        }
+        else
+        {
+            // Con particiones lógicas la tabla no se puede rehacer (la cadena de EBR no se reescribe),
+            // y una lógica no puede ser la activa.
+            if (source.Partitions.Any(p => p.Kind == PartitionKind.Extended))
+            {
+                notes.Add($"{Elsewhere} y el origen tiene particiones lógicas (partición extendida MBR), con las que no se puede rehacer su tabla ni marcar Windows como activa. "
+                    + $"{WithoutBoot}: conéctalo como segundo disco a un equipo que funcione y usa «Reparar el arranque».");
+                return (layout, OwnBootKind.None);
+            }
+
+            boot = OwnBootKind.ActiveWindows;
+            layout = layout with { Active = windows };
+            notes.Add($"{Elsewhere} (su partición activa no está en este disco). En el clon, la partición de Windows ({VolumeName(windows)}) queda como activa, "
+                + "el MBR lleva un código de arranque (el de Windows si ya lo tiene; si no, uno propio de ClonDisk) y, al terminar la copia, se rehace su arranque en ella con bcdboot (BIOS).");
+        }
+
+        notes.Add(options.NewIdentifiers
+            ? "Como el clon recibe identificadores nuevos, su arranque se hace con ellos."
+            : "Para eso el clon recibe identificadores de disco y de partición nuevos, aunque no se hayan pedido: bcdboot guarda en el arranque la identidad de las particiones "
+                + "y tiene que ejecutarse con el clon en línea, cuando lleva los identificadores con los que se quedará. Con los del original, Windows se los cambiaría al verlo junto a él.");
+        notes.Add("Si el disco con el arranque que usa ahora el equipo sigue conectado, el equipo puede seguir arrancando desde él: elige el clon en el menú de arranque o desconecta ese disco. "
+            + "El entorno de recuperación (WinRE) puede quedar desactivado en el clon; se vuelve a activar con «reagentc /enable».");
+        return (layout, boot);
+    }
+
+    /// <summary>Tamaño de destino con el que cabría la EFI nueva detrás de las particiones, sin reducirlas.</summary>
+    private static long NeededForEfi(TargetLayout layout, DiskInfo target, GptHeader gpt)
+    {
+        var end = layout.Placements.Count > 0 ? layout.Placements.Max(p => p.TargetEnd) : PartitionTable.HeadBytes;
+        var mib = LayoutPlanner.MiB;
+        var needed = ((end + mib - 1) / mib * mib) + StyleConversion.EfiBytes + ((gpt.EntriesSectors + 1L) * target.LogicalSectorSize);
+        return (needed + mib - 1) / mib * mib;
+    }
 
     // RS-02: el destino no puede ser el origen, el disco del sistema ni el de la aplicación.
     private static void CheckTarget(DiskInfo source, DiskInfo target, CloneEnvironment environment, CloneOptions options, List<string> problems)
@@ -207,17 +336,21 @@ internal static class ClonePlanner
         }
     }
 
-    private static List<string> BuildWarnings(DiskInfo source, DiskInfo target, IReadOnlyList<CloneStep> steps, TargetLayout layout, bool newIdentifiers)
+    private static List<string> BuildWarnings(
+        DiskInfo source,
+        DiskInfo target,
+        IReadOnlyList<CloneStep> steps,
+        TargetLayout layout,
+        bool newIdentifiers,
+        IReadOnlyList<string> bootNotes,
+        bool forcedIdentifiers)
     {
         var warnings = new List<string>();
 
         if (source.ContainsWindows)
         {
             warnings.Add("Es el disco del sistema: el clon arrancará igual que el original. Para arrancar desde él, retira o desconecta el disco original.");
-            if (!source.ContainsBootLoader)
-            {
-                warnings.Add("El arranque de este Windows (su partición EFI) está en otro disco, así que el clon no lo lleva. Si después no arranca, conéctalo como segundo disco a un equipo que funcione y usa «Reparar el arranque».");
-            }
+            warnings.AddRange(bootNotes);
         }
         else if (source.ContainsBootLoader)
         {
@@ -247,7 +380,11 @@ internal static class ClonePlanner
 
         if (newIdentifiers)
         {
-            warnings.Add("El clon recibirá identificadores de disco y de partición nuevos: podrá estar conectado a la vez que el original. Si es un disco de Windows, su arranque se rehace al terminar.");
+            // Si los impone el arranque propio, ya lo explica su aviso.
+            if (!forcedIdentifiers)
+            {
+                warnings.Add("El clon recibirá identificadores de disco y de partición nuevos: podrá estar conectado a la vez que el original. Si es un disco de Windows, su arranque se rehace al terminar.");
+            }
         }
         else if (source.Identifier is not null)
         {

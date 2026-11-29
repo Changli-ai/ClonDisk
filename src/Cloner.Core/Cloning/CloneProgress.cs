@@ -60,6 +60,9 @@ public sealed record CloneResult
     /// </summary>
     public bool TargetLeftOffline { get; init; }
 
+    /// <summary>Se rehízo el arranque del clon con bcdboot (identificadores nuevos, conversión o arranque propio).</summary>
+    public bool BootRebuilt { get; init; }
+
     public long BytesWritten { get; init; }
     public TimeSpan Elapsed { get; init; }
 

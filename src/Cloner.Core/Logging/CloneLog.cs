@@ -66,6 +66,9 @@ internal static partial class CloneLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Arranque del clon rehecho con bcdboot; {Count} valores de MountedDevices traducidos.")]
     public static partial void BootRepaired(ILogger logger, int count);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No se pudo hacer el arranque propio del clon: {Reason}.")]
+    public static partial void OwnBootFailed(ILogger logger, string reason);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Escrita la tabla definitiva con los identificadores del origen.")]
     public static partial void FinalIdentity(ILogger logger);
 

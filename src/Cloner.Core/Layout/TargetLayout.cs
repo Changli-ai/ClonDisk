@@ -59,8 +59,15 @@ public sealed record TargetLayout
     /// <summary>Particiones que no están en el origen y se crean en el destino.</summary>
     public IReadOnlyList<CreatedPartition> Created { get; init; } = [];
 
-    /// <summary>Alguna partición cambia de posición o de tamaño respecto al origen.</summary>
-    public bool Changes => FitsSmallerTarget || Style is not null || Created.Count > 0 || Placements.Any(p => p.Moves || p.Grows || p.Shrinks);
+    /// <summary>
+    /// En una tabla MBR que se conserva, partición que queda activa (las demás dejan de serlo) y
+    /// con un código de arranque en el MBR que la arranque: el arranque propio de un Windows que
+    /// arrancaba desde otro disco. Nulo para dejar las marcas del origen.
+    /// </summary>
+    public PartitionInfo? Active { get; init; }
+
+    /// <summary>Alguna partición cambia de posición o de tamaño respecto al origen, o la tabla cambia.</summary>
+    public bool Changes => FitsSmallerTarget || Style is not null || Created.Count > 0 || Active is not null || Placements.Any(p => p.Moves || p.Grows || p.Shrinks);
 
     public PartitionPlacement? Find(PartitionInfo partition) => Placements.FirstOrDefault(p => p.Partition == partition);
 

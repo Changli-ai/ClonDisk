@@ -83,6 +83,10 @@ internal static class CloneCommand
         output.WriteLine();
         output.WriteLine($"  {CloneText.CopyAmount(plan)}. Verificación al terminar: {(plan.Options.Verify ? "sí" : "no")}.");
         output.WriteLine($"  Tabla de particiones del destino: {CloneText.TableStyle(plan)}.");
+        if (CloneText.OwnBoot(plan) is { } boot)
+        {
+            output.WriteLine($"  {boot}");
+        }
 
         var layout = CloneText.Layout(plan);
         if (layout.Count > 0)
@@ -140,6 +144,11 @@ internal static class CloneCommand
             Console.WriteLine();
             Console.WriteLine($"{CloneText.Outcome(result.Outcome)}: {result.Message}");
             Console.WriteLine($"Duración: {CloneText.Duration(result.Elapsed)}.");
+            if (result.BootRebuilt)
+            {
+                Console.WriteLine("Arranque del clon: rehecho con bcdboot.");
+            }
+
             if (result.TargetLeftOffline)
             {
                 Console.WriteLine();

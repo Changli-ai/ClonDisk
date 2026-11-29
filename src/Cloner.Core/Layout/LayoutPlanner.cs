@@ -23,6 +23,12 @@ internal static class LayoutPlanner
 
     /// <param name="problems">Motivos que impiden la distribución pedida.</param>
     /// <param name="warnings">Ajustes que se hicieron por el camino.</param>
+    /// <param name="createEfi">Al convertir: crear una EFI y una MSR al principio, antes de las particiones.</param>
+    /// <param name="appendEfi">
+    /// Sin convertir: crear una partición EFI detrás de las particiones (el arranque propio de un
+    /// Windows que arrancaba desde otro disco). Las particiones se colocan como siempre, pero
+    /// dejando sitio para ella antes del final del destino.
+    /// </param>
     public static TargetLayout Plan(
         DiskInfo source,
         DiskInfo target,
@@ -32,7 +38,8 @@ internal static class LayoutPlanner
         List<string> problems,
         List<string> warnings,
         PartitionStyle? targetStyle = null,
-        bool createEfi = false)
+        bool createEfi = false,
+        bool appendEfi = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
@@ -62,7 +69,7 @@ internal static class LayoutPlanner
         var wantAlign = alignment == AlignmentMode.Always || (alignment == AlignmentMode.Auto && target.Media == MediaKind.Ssd);
         var misaligned = partitions.Any(p => p.OffsetBytes % MiB != 0);
         var wantGrow = sizeMode != SizeMode.Keep && target.SizeBytes > source.SizeBytes;
-        if (!(wantAlign && misaligned) && !wantGrow && !smaller && !converting)
+        if (!(wantAlign && misaligned) && !wantGrow && !smaller && !converting && !appendEfi)
         {
             return same;
         }
@@ -76,7 +83,13 @@ internal static class LayoutPlanner
             return same;
         }
 
+        // Con una EFI detrás de las particiones, estas tienen que acabar antes de su sitio.
         var usableEnd = UsableEnd(style, table, target.SizeBytes, sectorSize);
+        if (appendEfi)
+        {
+            usableEnd = RoundDown(usableEnd - StyleConversion.EfiBytes, MiB);
+        }
+
         var reserve = createEfi ? StyleConversion.EfiBytes + StyleConversion.MsrBytes : 0;
         var align = (wantAlign && misaligned) || converting;
         var placed = Place(partitions, align, reserve);
@@ -86,11 +99,15 @@ internal static class LayoutPlanner
                 new CreatedPartition(PartitionKind.MicrosoftReserved, PartitionTable.HeadBytes + StyleConversion.EfiBytes, StyleConversion.MsrBytes),
             ]
             : [];
-        if (smaller || (converting && placed[^1].TargetEnd > usableEnd))
+        if (smaller || ((converting || appendEfi) && placed[^1].TargetEnd > usableEnd))
         {
-            var prefix = smaller ? SmallerMessage(source, target) : $"Con la tabla {StyleConversion.Name(style)} las particiones no caben en el destino.";
+            var prefix = smaller
+                ? SmallerMessage(source, target)
+                : converting
+                    ? $"Con la tabla {StyleConversion.Name(style)} las particiones no caben en el destino."
+                    : "Con una partición EFI nueva las particiones no caben en el destino.";
             var fitted = FitSmaller(source, target, partitions, placed, usableEnd, align, converting ? AlignmentMode.Always : alignment, prefix, problems, warnings);
-            return fitted is null ? same : fitted with { Style = converting ? style : null, Created = created };
+            return fitted is null ? same : fitted with { Style = converting ? style : null, Created = appendEfi ? AppendedEfi(fitted.Placements) : created };
         }
 
         if (placed[^1].TargetEnd > usableEnd)
@@ -118,9 +135,13 @@ internal static class LayoutPlanner
             Placements = placed,
             Aligned = align && misaligned,
             Style = converting ? style : null,
-            Created = created,
+            Created = appendEfi ? AppendedEfi(placed) : created,
         };
     }
+
+    /// <summary>Partición EFI nueva justo detrás de la última partición, alineada a 1 MiB.</summary>
+    private static IReadOnlyList<CreatedPartition> AppendedEfi(IReadOnlyList<PartitionPlacement> placements) =>
+        [new CreatedPartition(PartitionKind.EfiSystem, RoundUp(placements.Max(p => p.TargetEnd), MiB), StyleConversion.EfiBytes)];
 
     /// <summary>
     /// Destino más pequeño (RF-14): si las particiones no caben tal cual, se reducen las NTFS de
