@@ -13,7 +13,7 @@ programas y ajustes.
 > envía telemetría. Su código está publicado aquí bajo la licencia **GPL-3.0**: puedes leerlo,
 > compilarlo, modificarlo y compartirlo.
 
-> **Estado: en desarrollo (versión 0.1.4).** El clonado ya funciona y está probado con discos
+> **Estado: en desarrollo (versión 0.1.5).** El clonado ya funciona y está probado con discos
 > virtuales y en equipos reales: un clon del disco del sistema ya ha arrancado Windows en hardware
 > real. Aún falta confirmarlo en más casos y varias funciones están por hacer (ver
 > [Hoja de ruta](#hoja-de-ruta)). Úsalo con copia de seguridad de lo importante.
@@ -52,6 +52,9 @@ programas y ajustes.
 - **Identificadores del disco:** el clon puede conservar los del original (para sustituirlo) o
   recibir unos nuevos para tener los dos discos conectados a la vez; en ese caso se ajusta el
   arranque de Windows.
+- **Arranque propio del clon:** si tu Windows arranca desde la partición EFI (o la activa) de otro
+  disco, el clon recibe su propio arranque —una partición EFI nueva, la suya rehecha o, en MBR, la
+  de Windows como activa— para que arranque solo, sin depender de ese otro disco.
 
 ### Seguridad de tus datos
 - **El disco de origen nunca se escribe:** se abre siempre en solo lectura.
