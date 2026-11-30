@@ -164,7 +164,7 @@ public sealed record ClonePlan
     public PartitionStyle TargetStyle => Layout.Style ?? Source.PartitionStyle;
 
     /// <summary>La tabla del destino se genera de nuevo en lugar de copiarse.</summary>
-    public bool RebuildsTable => Layout.Changes || NewIdentity is not null;
+    public bool RebuildsTable => ClonePlanner.RebuildsTable(Layout, NewIdentity, SourceTable);
 
     /// <summary>
     /// Al terminar la copia hay trabajo sobre el clon montado: ampliar sistemas de archivos o

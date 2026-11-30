@@ -499,6 +499,17 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
     y `TableBuilder` genera la tabla a partir de las entradas reales del origen (mismos tipos,
     atributos y nombres). Al mover una partición se actualiza el campo de sectores ocultos de su
     sector de arranque NTFS/FAT32 (`BootSector`).
+  - En MBR, identificadores nuevos **sin** cambios de distribución no rehacen la tabla
+    (`ClonePlanner.RebuildsTable`): se copia tal cual, con las lógicas y su cadena de EBR, y al
+    escribirla solo cambia la firma (`TableBuilder.ApplyIdentity`). Arreglado el 29/11/2026: antes
+    se rehacía, la EBR de las lógicas no se copiaba y el clonado fallaba al ejecutarse (la entrada de
+    la extendida no estaba entre las particiones colocadas). Pruebas: `LogicalPartitionTests` y
+    `VhdCloneTests.MbrWithALogicalPartitionGetsNewIdentifiersAndKeepsBothVolumes` (VHD con
+    primaria y lógica creado con diskpart, `VirtualDisk.CreateMbrWithLogical`; pasa como
+    administrador, 30/11/2026). Esa prueba monta el origen en solo lectura porque, con volúmenes de
+    20 y 43 MB, VSS no pudo crear las instantáneas (`0x8004231F`, espacio insuficiente). Riesgo sin
+    comprobar: lo mismo con una partición pequeña real (por ejemplo, «Reservado para el sistema»
+    de 100 MB en un disco MBR).
   - Remate con el clon montado (`ITargetFinisher`, `Devices/TargetFinisher`): ampliar los NTFS
     que crecen con `FSCTL_EXTEND_VOLUME`; si el clon es de Windows y cambian sus identificadores
     (o se mueven particiones en MBR), traducir `MountedDevices` en su registro (`RegLoadKey`) y

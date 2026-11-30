@@ -209,6 +209,46 @@ public sealed class VhdCloneTests : IDisposable
     }
 
     [AdminFact]
+    public async Task MbrWithALogicalPartitionGetsNewIdentifiersAndKeepsBothVolumes()
+    {
+        // Antes fallaba al ejecutarse: el plan rehacía la tabla y no copiaba la EBR de la lógica.
+        var source = VirtualDisk.CreateMbrWithLogical(Path.Combine(_directory, "logicas.vhd"), 64);
+        _disks.Add(source);
+        var target = NewDisk("destino.vhd", 64);
+        var sourceInfo = source.Info();
+        Assert.Contains(sourceInfo.Partitions, p => p.Kind == PartitionKind.Extended);
+        var data = new byte[4 * 1024 * 1024];
+        new Random(7).NextBytes(data);
+        foreach (var label in new[] { "PRIMARIA", "LOGICA" })
+        {
+            File.WriteAllBytes(Path.Combine(sourceInfo.Partitions.Single(p => p.Volume?.Label == label).Volume!.Path, "muestra.bin"), data);
+        }
+
+        // En solo lectura se lee el disco directamente: con volúmenes tan pequeños VSS no puede
+        // crear instantáneas (0x8004231F, espacio insuficiente), y lo que se prueba es la tabla.
+        source.Detach();
+        source.Attach(readOnly: true);
+
+        var (plan, result) = await Clone(source, target, new CloneOptions { NewIdentifiers = true, Alignment = AlignmentMode.Never });
+
+        Assert.True(result.Outcome == CloneOutcome.Succeeded, result.Message);
+        Assert.True(result.Verified, result.Message);
+        Assert.False(plan.RebuildsTable);
+
+        // Firma nueva y en línea junto al original, con las mismas particiones y su contenido.
+        var clone = target.Info();
+        Assert.Equal(PartitionStyle.Mbr, clone.PartitionStyle);
+        Assert.NotEqual(sourceInfo.Identifier, clone.Identifier);
+        Assert.False(clone.IsOffline);
+        Assert.Equal(sourceInfo.Partitions.Select(p => (p.OffsetBytes, p.SizeBytes)), clone.Partitions.Select(p => (p.OffsetBytes, p.SizeBytes)));
+        foreach (var label in new[] { "PRIMARIA", "LOGICA" })
+        {
+            var volume = clone.Partitions.Single(p => p.Volume?.Label == label).Volume!;
+            Assert.Equal(data, File.ReadAllBytes(Path.Combine(volume.Path, "muestra.bin")));
+        }
+    }
+
+    [AdminFact]
     public async Task SmallerVhdCloneShrinksAndKeepsFilesStreamsAndLinks()
     {
         var source = NewDisk("origen.vhd", 128, label: "ORIGEN");

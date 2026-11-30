@@ -79,11 +79,11 @@ internal static class ClonePlanner
         var identity = (options.NewIdentifiers || converting || ownBoot != OwnBootKind.None) && sourceTable.Style != PartitionStyle.Raw
             ? TableIdentity.CreateNew(targetStyle, source.Partitions, layout.Created.Count)
             : null;
-        var rebuild = layout.Changes || identity is not null;
+        var rebuild = RebuildsTable(layout, identity, sourceTable);
 
         var steps = rebuild
             ? BuildRebuiltSteps(source, target.SizeBytes, sourceTable, layout, environment, options)
-            : BuildSteps(source, target.SizeBytes, sourceTable, environment, options, problems);
+            : BuildSteps(source, target.SizeBytes, sourceTable, environment, options, problems, newSignature: identity is not null);
         var warnings = BuildWarnings(source, target, steps, layout, identity is not null, bootNotes, forcedIdentifiers);
         warnings.AddRange(layoutWarnings);
         if (problems.Count > 0)
@@ -111,6 +111,15 @@ internal static class ClonePlanner
 
         return new ClonePlanResult { Plan = plan, Warnings = warnings };
     }
+
+    /// <summary>
+    /// La tabla del destino se genera de nuevo, en vez de copiarse: si cambia la distribución o, en
+    /// GPT, los identificadores (están en cada entrada). En MBR la identidad del disco es solo su
+    /// firma: con identificadores nuevos la tabla se copia tal cual, con sus particiones lógicas y
+    /// la cadena de EBR, y solo se cambia la firma al escribirla.
+    /// </summary>
+    internal static bool RebuildsTable(TargetLayout layout, TableIdentity? identity, PartitionTableInfo table) =>
+        layout.Changes || (identity is not null && table.Style == PartitionStyle.Gpt);
 
     /// <summary>Volúmenes de los que VSS puede hacer instantáneas.</summary>
     internal static bool SupportsSnapshots(string? fileSystem) =>
@@ -441,7 +450,8 @@ internal static class ClonePlanner
         PartitionTableInfo table,
         CloneEnvironment environment,
         CloneOptions options,
-        List<string> problems)
+        List<string> problems,
+        bool newSignature)
     {
         var sourceBytes = source.SizeBytes;
         long head = PartitionTable.HeadBytes;
@@ -499,7 +509,9 @@ internal static class ClonePlanner
             CloneStepKind.WritePartitionTable,
             0,
             head,
-            adjustGpt ? "Escribir la tabla de particiones, ajustada al tamaño del destino" : "Escribir la tabla de particiones"));
+            adjustGpt
+                ? "Escribir la tabla de particiones, ajustada al tamaño del destino"
+                : newSignature ? "Escribir la tabla de particiones, con una firma de disco nueva" : "Escribir la tabla de particiones"));
         return steps;
     }
 

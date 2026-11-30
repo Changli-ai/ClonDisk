@@ -78,6 +78,34 @@ internal sealed class VirtualDisk : IDisposable
         }
     }
 
+    /// <summary>
+    /// Crea y monta un VHD MBR con una partición primaria NTFS («PRIMARIA», 20 MB) y, dentro de una
+    /// extendida, una lógica NTFS («LOGICA») con el resto.
+    /// </summary>
+    public static VirtualDisk CreateMbrWithLogical(string path, int sizeMiB)
+    {
+        var script = new StringBuilder()
+            .AppendLine(CultureInfo.InvariantCulture, $"create vdisk file=\"{path}\" maximum={sizeMiB} type=fixed")
+            .AppendLine(CultureInfo.InvariantCulture, $"select vdisk file=\"{path}\"")
+            .AppendLine("attach vdisk")
+            .AppendLine("convert mbr")
+            .AppendLine("create partition primary size=20")
+            .AppendLine("format fs=ntfs quick label=PRIMARIA")
+            .AppendLine("create partition extended")
+            .AppendLine("create partition logical")
+            .AppendLine("format fs=ntfs quick label=LOGICA");
+        try
+        {
+            RunDiskPart(script.ToString());
+            return new VirtualDisk(path, FindByLocation(path));
+        }
+        catch
+        {
+            TryDetach(path);
+            throw;
+        }
+    }
+
     /// <summary>Monta el disco; en solo lectura, Windows no puede modificarlo mientras tanto.</summary>
     public void Attach(bool readOnly = false)
     {

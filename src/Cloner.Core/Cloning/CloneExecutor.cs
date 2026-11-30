@@ -642,6 +642,11 @@ internal sealed class CloneExecutor
                             state.FinalHead = data.ToArray();
                             TableBuilder.ApplyIdentity(data, plan.SourceTable, state.Provisional, plan.Source.SectorSize);
                         }
+                        else if (built is null && plan.NewIdentity is not null)
+                        {
+                            // MBR con identificadores nuevos: la tabla y las EBR se copian tal cual; cambia la firma.
+                            TableBuilder.ApplyIdentity(data, plan.SourceTable, plan.NewIdentity, plan.Source.SectorSize);
+                        }
 
                         state.WrittenHead = data.ToArray();
                         break;
