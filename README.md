@@ -13,7 +13,7 @@ programas y ajustes.
 > envía telemetría. Su código está publicado aquí bajo la licencia **GPL-3.0**: puedes leerlo,
 > compilarlo, modificarlo y compartirlo.
 
-> **Estado: en desarrollo (versión 0.1.5).** El clonado ya funciona y está probado con discos
+> **Estado: en desarrollo (versión 0.1.6).** El clonado ya funciona y está probado con discos
 > virtuales y en equipos reales: un clon del disco del sistema ya ha arrancado Windows en hardware
 > real. Aún falta confirmarlo en más casos y varias funciones están por hacer (ver
 > [Hoja de ruta](#hoja-de-ruta)). Úsalo con copia de seguridad de lo importante.
