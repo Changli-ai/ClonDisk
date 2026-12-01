@@ -689,6 +689,29 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
       fallaría y en un equipo UEFI podría tocar las entradas del firmware). **Sin probar:** bcdboot
       real sobre la EFI nueva, el arranque de un clon así en hardware real (UEFI y BIOS) y el código
       de arranque MBR propio; las hará el usuario.
+  - **«Arrancar desde este disco…» (01/12/2026, sin publicar).** Caso real del 01/12/2026: Windows en
+    el disco 0 (931 GB, con su propia EFI), pero el equipo arrancaba con la EFI del disco 1 (un clon
+    anterior de 232 GB), que por eso tenía candado; diskpart tampoco dejaba borrarla («volumen actual
+    de arranque, sistema…»). `Cloning/BootTransferService` (`BootTransferrer`): en el disco del Windows
+    en uso cuyo arranque está en otro (`Applies`: `ContainsWindows` sin `ContainsBootLoader`), crea con
+    bcdboot (`ITargetFinisher.WriteBootFiles`: letra temporal con `MountWithLetter` y `bcdboot
+    C:\Windows /s X: /f UEFI`) el arranque del Windows en uso en la EFI de su propio disco, formateándola
+    en FAT32 si está vacía. No borra ni toca la tabla ni el otro disco; bcdboot añade la EFI al orden de
+    arranque del firmware. El otro disco sigue siendo el del arranque hasta reiniciar. Solo GPT/UEFI y
+    con una EFI propia (FAT32 o vacía); si no, explica por qué (`CannotTransfer`). Comprueba que la
+    carpeta de Windows (`SpecialFolder.Windows`) está en la partición de Windows del disco y avisa de
+    BitLocker. Interfaz: botón en «Discos del equipo» (con el motivo en rojo si no se puede), y el
+    candado del disco del arranque dice cómo liberarlo (`DiskProtection.WhyLocked`). CLI:
+    `own-boot <disco>` (pide escribir ARRANQUE). Registro «arranque-…». 9 pruebas unitarias (227 en
+    total, `BootTransferTests`); dibujado a PNG con discos falsos como los del caso real. **Sin
+    probar:** bcdboot real sobre el disco del sistema en uso (no se ejecuta en desarrollo: escribe en
+    un disco físico y en el firmware); lo probará el usuario.
+- **Barra de progreso animada (01/12/2026).** En el asistente, la barra del clonado usa el estilo
+  `AnimatedProgressBar` (`App.xaml`): pista redondeada, relleno con el degradado azul y un brillo que
+  la recorre sin parar (animación de `RelativeTransform` del pincel, 1,4 s), para que se vea que
+  sigue trabajando aunque el porcentaje no se mueva (pausa de 90 s, remate). El valor avanza con una
+  animación de 450 ms (`Controls/SmoothProgress.Value`, en lugar de `Value`); hacia atrás se coloca
+  sin animar. Comprobado dibujando la ventana a PNG en tres momentos (el brillo cambia de sitio).
 - `IDiskAccess`/`IBlockDevice` se sustituyen en las pruebas por discos en memoria
   (`MemoryDisk`) o archivos (`DiskDevice.OpenFile`), que recorren la misma E/S sin caché.
 - `Devices/DiskDevice` usa CsWin32 solo para funciones y constantes; las estructuras de los

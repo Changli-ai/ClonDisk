@@ -410,6 +410,21 @@ internal sealed class FakeFinisher : ITargetFinisher
         return InPlaceTranslated;
     }
 
+    public List<(string Windows, string System, bool Uefi)> BootFiles { get; } = [];
+
+    /// <summary>Si no es nula, crear los archivos de arranque falla con esta excepción.</summary>
+    public Exception? BootFilesFailure { get; set; }
+
+    public void WriteBootFiles(string windowsDirectory, string systemVolume, bool uefi)
+    {
+        if (BootFilesFailure is not null)
+        {
+            throw BootFilesFailure;
+        }
+
+        BootFiles.Add((windowsDirectory, systemVolume, uefi));
+    }
+
     public void WaitBeforeRemovingVolumes(Action<int>? secondsLeft = null)
     {
         QuietWaits++;

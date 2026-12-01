@@ -13,6 +13,9 @@ public static class CloneText
     /// <summary>Palabra que se pide escribir en la CLI antes de reparar el arranque de un disco.</summary>
     public const string RepairConfirmationWord = "REPARAR";
 
+    /// <summary>Palabra que se pide escribir en la CLI antes de pasar el arranque al disco de Windows.</summary>
+    public const string BootTransferConfirmationWord = "ARRANQUE";
+
     /// <summary>Título del aviso para un clon que se dejó sin conexión.</summary>
     public const string OfflineNoticeTitle = "Importante: no pongas el clon en línea en este equipo";
 

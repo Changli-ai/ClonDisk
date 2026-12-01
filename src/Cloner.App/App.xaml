@@ -210,5 +210,55 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!--
+            Barra de progreso del clonado: pista redondeada, relleno con el degradado azul de ClonDisk y
+            un brillo que la recorre sin parar, para que se vea que sigue trabajando aunque el
+            porcentaje no se mueva (por ejemplo, en la pausa de seguridad de 90 s).
+        -->
+        <Style x:Key="AnimatedProgressBar" TargetType="ProgressBar">
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="100" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid>
+                            <Border x:Name="PART_Track" Background="{StaticResource StepTrack}" CornerRadius="6" />
+                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="6">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <GradientStop Color="#1C5BD6" Offset="0" />
+                                        <GradientStop Color="#3B86F2" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Rectangle x:Name="Shine" RadiusX="6" RadiusY="6">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                            <LinearGradientBrush.RelativeTransform>
+                                                <TranslateTransform X="-0.7" />
+                                            </LinearGradientBrush.RelativeTransform>
+                                            <GradientStop Color="#00FFFFFF" Offset="0.30" />
+                                            <GradientStop Color="#8CFFFFFF" Offset="0.50" />
+                                            <GradientStop Color="#00FFFFFF" Offset="0.70" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                <BeginStoryboard>
+                                    <Storyboard RepeatBehavior="Forever">
+                                        <DoubleAnimation Storyboard.TargetName="Shine"
+                                                         Storyboard.TargetProperty="(Shape.Fill).(Brush.RelativeTransform).(TranslateTransform.X)"
+                                                         From="-0.7" To="0.7" Duration="0:0:1.4" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </EventTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Application.Resources>
 </Application>

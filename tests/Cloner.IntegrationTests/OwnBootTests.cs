@@ -167,6 +167,9 @@ public sealed class OwnBootTests : IDisposable
         public int RepairBootInPlace(string windowsVolume, string systemVolume, bool uefi, byte[] windowsIdentity) =>
             throw new NotSupportedException("Esta prueba no repara el arranque en el sitio.");
 
+        public void WriteBootFiles(string windowsDirectory, string systemVolume, bool uefi) =>
+            throw new NotSupportedException("Esta prueba no crea archivos de arranque.");
+
         public IReadOnlyDictionary<long, string> WaitForVolumes(int diskNumber, IReadOnlyCollection<long> partitionOffsets) =>
             inner.WaitForVolumes(diskNumber, partitionOffsets);
 

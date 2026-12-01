@@ -13,10 +13,16 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ICloneService _cloneService;
     private readonly IBootRepairService? _bootRepair;
     private readonly IDiskPreparationService? _preparation;
+    private readonly IBootTransferService? _bootTransfer;
     private IReadOnlyList<DiskInfo> _disks = [];
     private int? _hostDisk;
 
-    public MainViewModel(IDiskInventory inventory, ICloneService cloneService, IBootRepairService? bootRepair = null, IDiskPreparationService? preparation = null)
+    public MainViewModel(
+        IDiskInventory inventory,
+        ICloneService cloneService,
+        IBootRepairService? bootRepair = null,
+        IDiskPreparationService? preparation = null,
+        IBootTransferService? bootTransfer = null)
     {
         ArgumentNullException.ThrowIfNull(inventory);
         ArgumentNullException.ThrowIfNull(cloneService);
@@ -24,6 +30,7 @@ public sealed partial class MainViewModel : ObservableObject
         _cloneService = cloneService;
         _bootRepair = bootRepair;
         _preparation = preparation;
+        _bootTransfer = bootTransfer;
         SelectedNav = NavItem.All[0];
         DiskCopy = new CopyPanelViewModel(
             "Clonar un disco",
@@ -69,7 +76,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Lo que está haciendo la reparación del arranque en curso, o nulo.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand), nameof(TransferBootCommand))]
     public partial string? RepairStatus { get; set; }
 
     /// <summary>La ventana lo asigna: pregunta (sí o no) antes de limpiar y formatear un disco.</summary>
@@ -80,10 +87,72 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Lo que está haciendo la limpieza del disco en curso, o nulo.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand), nameof(TransferBootCommand))]
     public partial string? PrepareStatus { get; set; }
 
-    private bool IsBusy => RepairStatus is not null || PrepareStatus is not null;
+    /// <summary>La ventana lo asigna: pregunta (sí o no) antes de pasar el arranque al disco de Windows.</summary>
+    public Func<string, bool>? ConfirmTransfer { get; set; }
+
+    /// <summary>La ventana lo asigna: muestra el resultado (texto y si fue bien).</summary>
+    public Action<string, bool>? ShowTransferResult { get; set; }
+
+    /// <summary>Lo que está haciendo el cambio de arranque en curso, o nulo.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand), nameof(TransferBootCommand))]
+    public partial string? TransferStatus { get; set; }
+
+    private bool IsBusy => RepairStatus is not null || PrepareStatus is not null || TransferStatus is not null;
+
+    private bool CanTransferBoot => _bootTransfer is not null && !IsBusy && SelectedDisk is { CanTransferBoot: true };
+
+    /// <summary>
+    /// Hace que el Windows en uso arranque con la partición EFI de su propio disco, y no con la de
+    /// otro: así ese otro disco deja de ser necesario para arrancar (tras reiniciar) y se puede usar
+    /// como destino.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanTransferBoot))]
+    private async Task TransferBootAsync()
+    {
+        var selected = SelectedDisk!;
+        var disk = _disks.FirstOrDefault(d => d.Number == selected.Number);
+        if (disk is null)
+        {
+            return;
+        }
+
+        var current = _disks.Where(d => d.ContainsBootLoader && !d.ContainsWindows).Select(d => $"el disco {d.Number} ({d.Model})").FirstOrDefault()
+            ?? "otro disco";
+        var encrypted = disk.Partitions.Any(p => p.ContainsWindows && p.Encryption is EncryptionState.On);
+        var question =
+            $"Ahora el Windows en uso arranca con la partición EFI de {current}. ClonDisk va a crear sus archivos de arranque "
+            + $"en la partición EFI del disco {disk.Number} ({disk.Model}), con bcdboot, para que arranque desde su propio disco.\n\n"
+            + "• No borra datos ni particiones, y no toca el otro disco.\n"
+            + "• bcdboot añade este disco al orden de arranque del equipo.\n"
+            + "• Hasta que reinicies, el otro disco seguirá siendo el del arranque.\n\n"
+            + (encrypted
+                ? "C: está cifrada con BitLocker: al reiniciar puede pedirte la clave de recuperación. Tenla a mano o suspende antes BitLocker.\n\n"
+                : string.Empty)
+            + "¿Arrancar desde este disco?";
+        if (ConfirmTransfer?.Invoke(question) != true)
+        {
+            return;
+        }
+
+        TransferStatus = "Empezando";
+        try
+        {
+            var progress = new Progress<string>(text => TransferStatus = text + "…");
+            var result = await _bootTransfer!.TransferAsync(disk.Number, progress);
+            var text = result.LogPath is null ? result.Message : $"{result.Message}\n\nRegistro: {result.LogPath}";
+            ShowTransferResult?.Invoke(text, result.Succeeded);
+        }
+        finally
+        {
+            TransferStatus = null;
+        }
+
+        await RefreshAsync();
+    }
 
     private bool CanRepairBoot => _bootRepair is not null && !IsBusy && SelectedDisk is { CanRepairBoot: true };
 
@@ -176,7 +245,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasLoaded { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairBootCommand), nameof(PrepareDiskCommand), nameof(TransferBootCommand))]
     public partial DiskViewModel? SelectedDisk { get; set; }
 
     /// <summary>Mensaje de carga, de error o de lista vacía. Nulo cuando hay discos que mostrar.</summary>

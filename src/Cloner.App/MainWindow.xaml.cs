@@ -31,6 +31,10 @@ public partial class MainWindow : Window
             MessageDialog.Confirm(this, "Limpiar y formatear", question, "Borrar y formatear", kind: MessageKind.Warning, dangerous: true);
         viewModel.ShowPrepareResult = (text, ok) =>
             MessageDialog.Show(this, "Limpiar y formatear", text, ok ? MessageKind.Success : MessageKind.Error);
+        viewModel.ConfirmTransfer = question =>
+            MessageDialog.Confirm(this, "Arrancar desde este disco", question, "Arrancar desde este disco");
+        viewModel.ShowTransferResult = (text, ok) =>
+            MessageDialog.Show(this, "Arrancar desde este disco", text, ok ? MessageKind.Success : MessageKind.Error);
         viewModel.ShowCloneWizard = createViewModel =>
         {
             var wizard = new CloneWindow { Owner = this };
@@ -84,6 +88,6 @@ public partial class MainWindow : Window
     internal static MainViewModel CreateViewModel()
     {
         var inventory = new DiskInventory();
-        return new MainViewModel(inventory, new CloneService(inventory), new BootRepairService(inventory), new DiskPreparationService(inventory));
+        return new MainViewModel(inventory, new CloneService(inventory), new BootRepairService(inventory), new DiskPreparationService(inventory), new BootTransferService(inventory));
     }
 }

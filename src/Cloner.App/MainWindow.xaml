@@ -1049,6 +1049,22 @@
                                     <ItemsControl ItemsSource="{Binding Identity}"
                                                   ItemTemplate="{StaticResource PropertyRowTemplate}" />
 
+                                    <!-- Windows en uso que arranca con la EFI de otro disco: que arranque desde el suyo -->
+                                    <StackPanel Margin="0,14,0,0"
+                                                Visibility="{Binding ShowsBootTransfer, Converter={StaticResource BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Arrancar desde este disco…" Style="{StaticResource SecondaryButton}"
+                                                    Command="{Binding DataContext.TransferBootCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                            <TextBlock Text="{Binding DataContext.TransferStatus, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                       Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                        </StackPanel>
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   Text="El Windows en uso arranca con la partición EFI de otro disco, que por eso tiene candado. Esto crea su arranque en la partición EFI de este disco, sin borrar datos; al reiniciar, el otro disco queda libre para usarlo como destino." />
+                                        <TextBlock Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   Text="{Binding BootTransferProblem}"
+                                                   Visibility="{Binding HasBootTransferProblem, Converter={StaticResource BoolToVisibility}}" />
+                                    </StackPanel>
+
                                     <StackPanel Margin="0,14,0,0"
                                                 Visibility="{Binding CanRepairBoot, Converter={StaticResource BoolToVisibility}}">
                                         <StackPanel Orientation="Horizontal">

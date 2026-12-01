@@ -75,13 +75,19 @@ programas y ajustes.
 - Interfaz moderna en **español**: barra lateral, tarjetas de origen y destino con los datos de
   cada disco y su mapa de particiones, discos sugeridos para elegir con un clic, indicador de pasos
   y ventanas con las esquinas redondeadas.
-- **Progreso en tiempo real:** porcentaje, velocidad, tiempo restante y lo que se está copiando.
+- **Progreso en tiempo real:** porcentaje, velocidad, tiempo restante y lo que se está copiando,
+  con una barra animada que avanza con suavidad.
 - **Cancelación segura** en cualquier momento, con aviso visible mientras se detiene.
 - **Registro detallado** de cada operación, exportable.
 - **Reparar el arranque de un clon** que no arranca (por ejemplo, con el error 0xc000000e porque
   se puso en línea junto al original): desde «Discos del equipo» o con `clondisk-cli repair-boot`,
   ClonDisk lo pone en línea, corrige la letra C: en su registro y rehace su arranque con `bcdboot`,
   sin borrar datos.
+- **Arrancar desde el disco de Windows:** si tu Windows arranca con la partición EFI de otro disco
+  (por ejemplo, un clon anterior que se quedó con el arranque), ese otro disco tiene candado y no se
+  puede usar como destino. «Arrancar desde este disco…» (en «Discos del equipo», o
+  `clondisk-cli own-boot`) crea el arranque en la EFI del propio disco de Windows, sin borrar datos;
+  al reiniciar, el otro disco queda libre.
 - **Limpiar y formatear un disco** que tuvo Windows antes de usarlo como disco de datos: borra
   todas sus particiones (también las de arranque y recuperación que deja un formateo normal), crea
   una sola partición NTFS y le da letra. Así el equipo no intenta arrancar desde él. Desde «Discos
@@ -134,6 +140,7 @@ clondisk-cli list                    # discos y particiones (solo lectura)
 clondisk-cli plan 0 1                # qué haría un clonado del disco 0 al 1, sin escribir nada
 clondisk-cli clone 0 1               # clona; pide escribir BORRAR para confirmar
 clondisk-cli repair-boot 1           # rehace el arranque de un clon; pide escribir REPARAR
+clondisk-cli own-boot 0              # el Windows en uso arranca desde su disco; pide ARRANQUE
 clondisk-cli prepare 2               # limpia el disco 2 y crea una partición NTFS; pide BORRAR
 ```
 

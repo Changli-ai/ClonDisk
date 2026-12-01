@@ -42,7 +42,8 @@ public static class DiskProtection
 
         if (disk.ContainsBootLoader)
         {
-            return "Tiene la partición de arranque (EFI) con la que arranca el Windows en uso: si se borrara, este equipo dejaría de arrancar.";
+            return "Tiene la partición de arranque (EFI) con la que arranca el Windows en uso: si se borrara, este equipo dejaría de arrancar. "
+                + "Para liberarlo, usa «Arrancar desde este disco…» en el disco del Windows en uso (en «Discos del equipo») y reinicia.";
         }
 
         return hostDiskNumber == disk.Number ? "La aplicación se está ejecutando desde este disco." : null;

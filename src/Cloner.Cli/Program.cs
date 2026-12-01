@@ -35,6 +35,9 @@ switch (command)
     case "prepare":
         return await PrepareCommand.RunAsync(args);
 
+    case "own-boot":
+        return await OwnBootCommand.RunAsync(args);
+
     case "version" or "--version":
         Console.WriteLine($"ClonDisk CLI {version}");
         return 0;
@@ -75,6 +78,9 @@ void WriteHelp(TextWriter output)
     output.WriteLine("  repair-boot <disco>         Rehace el arranque de un clon de Windows que no arranca (por");
     output.WriteLine("                              ejemplo, 0xc000000e): lo pone en línea, corrige la letra C:");
     output.WriteLine("                              en su registro y ejecuta bcdboot. No borra datos.");
+    output.WriteLine("  own-boot <disco>            Hace que el Windows en uso arranque con la partición EFI de su");
+    output.WriteLine("                              propio disco (el indicado), y no con la de otro disco, que así queda");
+    output.WriteLine("                              libre al reiniciar. Crea el arranque con bcdboot; no borra datos.");
     output.WriteLine("  prepare <disco>             Limpia y formatea un disco: borra todas sus particiones (también");
     output.WriteLine("                              las de arranque que deja un formateo), lo inicializa en GPT y crea");
     output.WriteLine("                              una sola partición NTFS con letra. Como «clean» de diskpart.");

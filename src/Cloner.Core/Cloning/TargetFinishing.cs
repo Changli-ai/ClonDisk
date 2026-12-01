@@ -48,6 +48,13 @@ internal interface ITargetFinisher
     int RepairBootInPlace(string windowsVolume, string systemVolume, bool uefi, byte[] windowsIdentity);
 
     /// <summary>
+    /// Crea con bcdboot, en el volumen de arranque <paramref name="systemVolume"/>, los archivos de
+    /// arranque del Windows de <paramref name="windowsDirectory"/> (por ejemplo, el que está en uso,
+    /// <c>C:\Windows</c>). No toca su registro.
+    /// </summary>
+    void WriteBootFiles(string windowsDirectory, string systemVolume, bool uefi);
+
+    /// <summary>
     /// Espera antes de que desaparezcan los volúmenes del clon: quitarlos justo después de
     /// montarlos puede bloquear el equipo por una carrera de volsnap (incidente del 14/11/2026).
     /// </summary>

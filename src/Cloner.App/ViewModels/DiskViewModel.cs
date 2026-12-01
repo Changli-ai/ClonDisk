@@ -59,10 +59,23 @@ public sealed class DiskViewModel
         Segments = BuildSegments(disk);
         Partitions = disk.Partitions.Select(BuildPartition).ToList();
         CanRepairBoot = BootRepairService.CannotRepair(disk) is null;
+        ShowsBootTransfer = BootTransferService.Applies(disk);
+        BootTransferProblem = ShowsBootTransfer ? BootTransferService.CannotTransfer(disk) : null;
     }
 
     /// <summary>Puede tener un Windows clonado cuyo arranque se puede rehacer.</summary>
     public bool CanRepairBoot { get; }
+
+    /// <summary>Tiene el Windows en uso, pero este arranca con la EFI de otro disco.</summary>
+    public bool ShowsBootTransfer { get; }
+
+    /// <summary>Por qué no se puede hacer que arranque desde este disco, o nulo si se puede.</summary>
+    public string? BootTransferProblem { get; }
+
+    public bool HasBootTransferProblem => BootTransferProblem is not null;
+
+    /// <summary>Se puede hacer que el Windows en uso arranque desde este disco.</summary>
+    public bool CanTransferBoot => ShowsBootTransfer && BootTransferProblem is null;
 
     /// <summary>Se puede limpiar y formatear: no es un disco que este equipo necesite.</summary>
     public bool CanPrepare { get; }

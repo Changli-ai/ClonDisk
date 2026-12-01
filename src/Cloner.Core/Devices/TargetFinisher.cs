@@ -126,6 +126,20 @@ internal sealed class TargetFinisher(IDiskInventory inventory) : ITargetFinisher
         });
     }
 
+    public void WriteBootFiles(string windowsDirectory, string systemVolume, bool uefi)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(windowsDirectory);
+        var system = MountWithLetter(systemVolume);
+        try
+        {
+            RunBcdboot(windowsDirectory.TrimEnd('\\'), system.Letter, uefi);
+        }
+        finally
+        {
+            system.Release();
+        }
+    }
+
     /// <summary>Monta los volúmenes de Windows y de arranque en letras libres mientras dura la acción.</summary>
     private int WithLetters(string windowsVolume, string systemVolume, Func<char, char, int> action)
     {
