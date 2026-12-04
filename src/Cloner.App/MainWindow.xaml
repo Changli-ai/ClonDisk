@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:Cloner.App.Controls"
+        xmlns:local="clr-namespace:Cloner.App"
         xmlns:vm="clr-namespace:Cloner.App.ViewModels"
         Title="ClonDisk"
         Icon="Assets/ClonDisk.ico"
@@ -588,6 +589,11 @@
             </Grid>
         </DataTemplate>
 
+        <!-- Asistente de clonado, dentro de la ventana principal. -->
+        <DataTemplate DataType="{x:Type vm:CloneViewModel}">
+            <local:CloneView />
+        </DataTemplate>
+
         <!-- Pantalla de copia: cabecera con los pasos, tarjetas de origen y destino, aviso del candado y acciones. -->
         <DataTemplate DataType="{x:Type vm:CopyPanelViewModel}">
             <Grid>
@@ -708,13 +714,83 @@
                         <TextBlock Text="Sin anuncios, sin registro y sin telemetría." Foreground="#E6FFFFFF" FontSize="12"
                                    TextWrapping="Wrap" Margin="0,2,0,0" />
                         <TextBlock x:Name="SidebarVersion" Foreground="#B8FFFFFF" FontSize="11.5" Margin="0,6,0,0" />
+
+                        <!-- Actualizaciones: aviso verde con icono de descarga si hay una versión nueva;
+                             si no, un enlace discreto para buscarla. -->
+                        <Button DataContext="{Binding Updates}" Command="{Binding OpenCommand}" Margin="0,10,0,0"
+                                HorizontalAlignment="Stretch" Cursor="Hand" Focusable="True">
+                            <Button.ToolTip>
+                                <TextBlock>
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="Comprobar si hay una versión nueva de ClonDisk" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasUpdate}" Value="True">
+                                                    <Setter Property="Text" Value="Ver la versión nueva y descargarla" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Button.ToolTip>
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Box" CornerRadius="10" Padding="10,7" Background="#1AFFFFFF">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="22" Height="22" Margin="0,0,9,0" VerticalAlignment="Center">
+                                                <Border x:Name="IconBack" CornerRadius="7" Background="#26FFFFFF" />
+                                                <TextBlock x:Name="Icon" Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                                           Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <!-- Punto de aviso -->
+                                                <Ellipse x:Name="Dot" Width="8" Height="8" Fill="#3DD68C" Stroke="White" StrokeThickness="1.5"
+                                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0" Visibility="Collapsed" />
+                                            </Grid>
+                                            <TextBlock x:Name="Label" Grid.Column="1" Text="Buscar actualizaciones" Foreground="#E6FFFFFF"
+                                                       FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecking}" Value="True">
+                                            <Setter TargetName="Label" Property="Text" Value="Buscando actualizaciones…" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding HasUpdate}" Value="True">
+                                            <Setter TargetName="Box" Property="Background" Value="White" />
+                                            <Setter TargetName="IconBack" Property="Background" Value="{StaticResource SuccessGradient}" />
+                                            <Setter TargetName="Icon" Property="Text" Value="&#xE896;" />
+                                            <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="Label" Property="Text" Value="{Binding BadgeText}" />
+                                            <Setter TargetName="Label" Property="Foreground" Value="#0F7A4B" />
+                                        </DataTrigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Box" Property="Opacity" Value="0.88" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
                     </StackPanel>
                 </Border>
 
-                <ListBox ItemsSource="{Binding NavItems}" SelectedItem="{Binding SelectedNav}"
+                <ListBox ItemsSource="{Binding NavItems}" SelectedItem="{Binding SelectedNav}" IsHitTestVisible="{Binding CanNavigate}"
                          ItemContainerStyle="{StaticResource NavItem}"
                          Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <!-- Mientras se clona no se puede cambiar de sección: se atenúa en vez de desactivarse,
+                         porque una lista desactivada pierde el fondo de la barra. -->
+                    <ListBox.Style>
+                        <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CanNavigate}" Value="False">
+                                    <Setter Property="Opacity" Value="0.55" />
+                                    <Setter Property="ToolTip" Value="Espera a que termine el clonado, o cancélalo, para cambiar de sección." />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ListBox.Style>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid x:Name="Row" Margin="8,6">
@@ -750,6 +826,7 @@
 
         <!-- Contenido de la sección elegida -->
         <Grid Grid.Column="1" Margin="34,46,30,22">
+            <Grid Visibility="{Binding IsWizardOpen, Converter={StaticResource NotVisible}}">
 
             <ContentControl Content="{Binding DiskCopy}"
                             Visibility="{Binding Section, Converter={StaticResource SectionVisibility}, ConverterParameter=DiskCopy}" />
@@ -1167,6 +1244,10 @@
                     </ScrollViewer>
                 </Grid>
             </Grid>
+            </Grid>
+
+            <!-- Asistente de clonado: ocupa el lugar de la sección mientras está abierto. -->
+            <ContentControl Content="{Binding ActiveWizard}" Focusable="False" />
         </Grid>
 
         <!-- Minimizar, maximizar o restaurar y cerrar -->

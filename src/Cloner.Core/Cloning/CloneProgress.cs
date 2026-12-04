@@ -63,6 +63,12 @@ public sealed record CloneResult
     /// <summary>Se rehízo el arranque del clon con bcdboot (identificadores nuevos, conversión o arranque propio).</summary>
     public bool BootRebuilt { get; init; }
 
+    /// <summary>
+    /// El clonado no terminó, pero lo copiado archivo a archivo se conserva en el destino: repetirlo
+    /// con el mismo origen y destino lo reanuda.
+    /// </summary>
+    public bool CanResume { get; init; }
+
     public long BytesWritten { get; init; }
     public TimeSpan Elapsed { get; init; }
 

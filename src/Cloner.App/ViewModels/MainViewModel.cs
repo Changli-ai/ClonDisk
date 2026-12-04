@@ -57,16 +57,89 @@ public sealed partial class MainViewModel : ObservableObject
     public AppSection Section => SelectedNav.Section;
 
     public CopyPanelViewModel DiskCopy { get; }
+
+    /// <summary>Aviso de versión nueva (icono de la barra lateral y ventana al abrir); nulo sin él.</summary>
+    public UpdateViewModel? Updates { get; init; }
     public CopyPanelViewModel SystemCopy { get; }
 
     /// <summary>La ventana lo asigna: muestra un selector de discos y devuelve el elegido, o nulo.</summary>
     public Func<string, IReadOnlyList<DiskChoice>, DiskChoice?>? PickDisk { get; set; }
 
+    /// <summary>La ventana lo asigna: diálogos del asistente de clonado (cancelar, guardar el registro…).</summary>
+    public ICloneDialogs? CloneDialogs { get; set; }
+
     /// <summary>
-    /// La ventana lo asigna para abrir el asistente de clonado de forma modal. Recibe una
-    /// función que crea el ViewModel a partir de los diálogos de la propia ventana del asistente.
+    /// Asistente de clonado abierto, o nulo. Se muestra dentro de la ventana principal, en el lugar
+    /// de la sección elegida, y no en una ventana aparte.
     /// </summary>
-    public Action<Func<ICloneDialogs, CloneViewModel>>? ShowCloneWizard { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWizardOpen), nameof(IsCloneRunning), nameof(CanNavigate))]
+    public partial CloneViewModel? ActiveWizard { get; set; }
+
+    public bool IsWizardOpen => ActiveWizard is not null;
+
+    /// <summary>Se está clonando: no se puede salir del asistente sin cancelar.</summary>
+    public bool IsCloneRunning => ActiveWizard is { IsRunning: true };
+
+    /// <summary>La barra lateral se bloquea mientras se clona, para no perder de vista el progreso.</summary>
+    public bool CanNavigate => !IsCloneRunning;
+
+    partial void OnActiveWizardChanged(CloneViewModel? oldValue, CloneViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.PropertyChanged -= OnWizardPropertyChanged;
+            oldValue.CloseRequested -= OnWizardCloseRequested;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.PropertyChanged += OnWizardPropertyChanged;
+            newValue.CloseRequested += OnWizardCloseRequested;
+        }
+    }
+
+    private void OnWizardPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CloneViewModel.IsRunning) or nameof(CloneViewModel.Stage))
+        {
+            OnPropertyChanged(nameof(IsCloneRunning));
+            OnPropertyChanged(nameof(CanNavigate));
+        }
+    }
+
+    private async void OnWizardCloseRequested(object? sender, EventArgs e) => await CloseWizardAsync();
+
+    /// <summary>Cierra el asistente (si no se está clonando) y vuelve a leer los discos.</summary>
+    public async Task CloseWizardAsync()
+    {
+        if (ActiveWizard is null || IsCloneRunning)
+        {
+            return;
+        }
+
+        ActiveWizard = null;
+        await RefreshAsync();
+    }
+
+    /// <summary>Al cambiar de sección se cierra el asistente, salvo mientras clona (la barra está bloqueada).</summary>
+    partial void OnSelectedNavChanged(NavItem value)
+    {
+        if (ActiveWizard is not null && !IsCloneRunning)
+        {
+            _ = CloseWizardAsync();
+        }
+    }
+
+    private void OpenWizard(int? source, int? target)
+    {
+        if (CloneDialogs is null || IsCloneRunning)
+        {
+            return;
+        }
+
+        ActiveWizard = new CloneViewModel(_cloneService, _disks, source, CloneDialogs, target, _hostDisk);
+    }
 
     /// <summary>La ventana lo asigna: pregunta (sí o no) antes de reparar el arranque de un disco.</summary>
     public Func<string, bool>? ConfirmRepair { get; set; }
@@ -292,22 +365,15 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task StartWizardAsync(int source, int target)
+    private Task StartWizardAsync(int source, int target)
     {
-        var disks = _disks;
-        ShowCloneWizard?.Invoke(dialogs => new CloneViewModel(_cloneService, disks, source, dialogs, target, _hostDisk));
-        await RefreshAsync();
+        OpenWizard(source, target);
+        return Task.CompletedTask;
     }
 
     private bool CanClone => _disks.Count >= 2;
 
-    /// <summary>Abre el asistente de clonado y, al cerrarlo, vuelve a leer los discos.</summary>
+    /// <summary>Abre el asistente de clonado; al cerrarlo se vuelven a leer los discos.</summary>
     [RelayCommand(CanExecute = nameof(CanClone))]
-    private async Task CloneAsync()
-    {
-        var disks = _disks;
-        var source = SelectedDisk?.Number;
-        ShowCloneWizard?.Invoke(dialogs => new CloneViewModel(_cloneService, disks, source, dialogs, hostDiskNumber: _hostDisk));
-        await RefreshAsync();
-    }
+    private void Clone() => OpenWizard(SelectedDisk?.Number, null);
 }

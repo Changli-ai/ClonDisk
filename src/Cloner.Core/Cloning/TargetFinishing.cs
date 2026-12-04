@@ -29,7 +29,11 @@ internal interface ITargetFinisher
     void SetVolumeLabel(string volumePath, string label);
 
     /// <summary>Copia archivo a archivo el contenido de un volumen en otro (RF-14).</summary>
-    FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, Action<long, string>? progress, CancellationToken cancellation);
+    /// <param name="update">
+    /// El destino ya tiene parte de la copia (se reanuda): solo se copia lo que falte o haya
+    /// cambiado y se borra lo que ya no esté en el origen.
+    /// </param>
+    FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, bool update, Action<long, string>? progress, CancellationToken cancellation);
 
     /// <summary>Amplía el sistema de archivos del volumen para que ocupe toda su partición.</summary>
     void ExtendVolume(string volumePath, long partitionBytes, int sectorSize);

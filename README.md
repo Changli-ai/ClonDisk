@@ -9,8 +9,9 @@ programas y ajustes.
 **Web:** https://changli-ai.github.io/ClonDisk/ · **Descarga:** [última versión](https://github.com/Changli-ai/ClonDisk/releases/latest/download/ClonDisk-win-x64.zip)
 
 > **Gratis, sin anuncios y de código abierto.** ClonDisk no cuesta nada, no muestra publicidad,
-> no pide registrarse, no tiene funciones «premium» bloqueadas, no se conecta a internet y no
-> envía telemetría. Su código está publicado aquí bajo la licencia **GPL-3.0**: puedes leerlo,
+> no pide registrarse, no tiene funciones «premium» bloqueadas y no envía telemetría: lo único que
+> hace en internet es preguntar a GitHub, al abrirse, si hay una versión nueva (se puede
+> desactivar). Su código está publicado aquí bajo la licencia **GPL-3.0**: puedes leerlo,
 > compilarlo, modificarlo y compartirlo.
 
 > **Estado: en desarrollo (versión 0.1.6).** El clonado ya funciona y está probado con discos
@@ -92,6 +93,14 @@ programas y ajustes.
   todas sus particiones (también las de arranque y recuperación que deja un formateo normal), crea
   una sola partición NTFS y le da letra. Así el equipo no intenta arrancar desde él. Desde «Discos
   del equipo» o con `clondisk-cli prepare`.
+- **Reanudar un clonado cancelado:** si se cancela o falla un clonado que copia archivo a archivo
+  (destino más pequeño), lo ya copiado se conserva y, al repetirlo con el mismo origen y destino,
+  continúa donde se quedó (`--restart` en la línea de comandos para empezar de cero).
+- **Todo en una ventana:** el asistente de clonado se muestra dentro de la ventana principal.
+- **Aviso de versiones nuevas:** al abrirse, ClonDisk pregunta a GitHub cuál es la última versión
+  (sin enviar ningún dato del equipo) y, si hay una nueva, lo avisa con una ventana y un icono en la
+  barra lateral; «Descargar» baja el .zip. Se puede desactivar en esa ventana, y buscar a mano con
+  «Buscar actualizaciones».
 - **Avisos útiles** antes de empezar: BitLocker, salud del disco (SMART), espacio, identificadores…
 - **Línea de comandos** (`clondisk-cli`) para automatizar o usar sin interfaz.
 - **Rápido:** lectura y escritura en hilos separados con búferes grandes; la copia archivo a
@@ -154,6 +163,7 @@ Opciones de `plan` y `clone`:
 | `--new-ids` | Identificadores nuevos, para usar el clon junto al original. |
 | `--gpt` / `--mbr` | Convierte la tabla del clon a GPT (UEFI) o MBR (BIOS). |
 | `--no-verify` | No relee el destino al terminar. |
+| `--restart` | Empieza de cero aunque el destino tenga un clonado anterior a medias (por defecto se reanuda). |
 | `--virtual-only` | Solo admite discos virtuales (VHD/VHDX), para pruebas. |
 
 Códigos de salida de `clone`: 0 correcto, 1 argumentos, 3 bloqueado por las reglas de seguridad,

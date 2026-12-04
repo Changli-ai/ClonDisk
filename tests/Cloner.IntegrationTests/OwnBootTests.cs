@@ -177,8 +177,8 @@ public sealed class OwnBootTests : IDisposable
 
         public void SetVolumeLabel(string volumePath, string label) => inner.SetVolumeLabel(volumePath, label);
 
-        public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, Action<long, string>? progress, CancellationToken cancellation) =>
-            inner.CopyFiles(sourceRoot, targetRoot, exclusions, progress, cancellation);
+        public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, bool update, Action<long, string>? progress, CancellationToken cancellation) =>
+            inner.CopyFiles(sourceRoot, targetRoot, exclusions, update, progress, cancellation);
 
         public void ExtendVolume(string volumePath, long partitionBytes, int sectorSize) => inner.ExtendVolume(volumePath, partitionBytes, sectorSize);
 

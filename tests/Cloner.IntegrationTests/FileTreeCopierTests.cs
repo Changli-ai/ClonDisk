@@ -92,6 +92,96 @@ public sealed class FileTreeCopierTests : IDisposable
     }
 
     [Fact]
+    public void UpdateSkipsWhatIsAlreadyCopiedAndMirrorsTheRest()
+    {
+        var stamp = new DateTime(2021, 6, 7, 8, 9, 10, DateTimeKind.Utc);
+        string Source(string name, string text)
+        {
+            var path = Path.Combine(_source, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+            File.SetLastWriteTimeUtc(path, stamp);
+            return path;
+        }
+
+        Source(@"igual.txt", "sin cambios");
+        Source(@"Carpeta\igual2.txt", "tampoco cambia");
+        var changed = Source(@"cambia.txt", "versión vieja");
+        Source(@"a medias.bin", new string('x', 5000));
+        Source(@"era carpeta", "ahora es un archivo");
+        var readOnly = Source(@"solo lectura.txt", "protegido");
+        File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+        var first = new FileTreeCopier(CopyExclusions.Default(), withSecurity: false, progress: null, CancellationToken.None).Copy(_source, _target);
+        Assert.Empty(first.Errors);
+
+        // Cambios en el origen desde el primer intento.
+        File.SetAttributes(readOnly, FileAttributes.Normal);
+        File.WriteAllText(changed, "versión nueva, más larga");
+        File.SetLastWriteTimeUtc(changed, stamp.AddDays(1));
+        File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+        Source(@"Nueva\nuevo.txt", "nuevo");
+
+        // Restos en el destino: un archivo a medias, una carpeta donde ahora hay un archivo y
+        // cosas que ya no están en el origen (incluida una de solo lectura).
+        File.WriteAllText(Path.Combine(_target, "a medias.bin"), "xx");
+        File.Delete(Path.Combine(_target, "era carpeta"));
+        Directory.CreateDirectory(Path.Combine(_target, "era carpeta", "dentro"));
+        File.WriteAllText(Path.Combine(_target, "era carpeta", "dentro", "resto.txt"), "resto");
+        var orphan = Path.Combine(_target, "Borrado", "huerfano.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(orphan)!);
+        File.WriteAllText(orphan, "ya no está en el origen");
+        File.SetAttributes(orphan, FileAttributes.ReadOnly);
+        File.WriteAllText(Path.Combine(_target, "suelto.txt"), "sobra");
+        var systemVolume = Path.Combine(_target, "System Volume Information");
+        Directory.CreateDirectory(systemVolume);
+        File.WriteAllText(Path.Combine(systemVolume, "de Windows.dat"), "no se toca");
+
+        var progress = new List<long>();
+        var result = new FileTreeCopier(CopyExclusions.Default(), withSecurity: false, (bytes, _) => progress.Add(bytes), CancellationToken.None) { Update = true }
+            .Copy(_source, _target);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(3, result.Unchanged); // igual.txt, igual2.txt y solo lectura.txt
+        Assert.Equal(4, result.Files); // cambia.txt, a medias.bin, era carpeta y nuevo.txt
+        Assert.True(result.Removed > 0);
+        Assert.Equal(result.Bytes + result.UnchangedBytes, progress[^1]);
+
+        foreach (var file in Directory.EnumerateFiles(_source, "*", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(_target, Path.GetRelativePath(_source, file));
+            Assert.Equal(File.ReadAllText(file), File.ReadAllText(copy));
+            Assert.Equal(File.GetLastWriteTimeUtc(file), File.GetLastWriteTimeUtc(copy));
+        }
+
+        Assert.True(File.Exists(Path.Combine(_target, "era carpeta")));
+        Assert.False(Directory.Exists(Path.Combine(_target, "Borrado")));
+        Assert.False(File.Exists(Path.Combine(_target, "suelto.txt")));
+        Assert.True(File.Exists(Path.Combine(systemVolume, "de Windows.dat")));
+        Assert.Equal(FileAttributes.ReadOnly, File.GetAttributes(Path.Combine(_target, "solo lectura.txt")) & FileAttributes.ReadOnly);
+    }
+
+    [Fact]
+    public void UpdateLinksMissingNamesToTheCopyThatIsAlreadyThere()
+    {
+        var original = Path.Combine(_source, "original.bin");
+        File.WriteAllBytes(original, new byte[50_000]);
+        new FileTreeCopier(CopyExclusions.Default(), withSecurity: false, progress: null, CancellationToken.None).Copy(_source, _target);
+
+        // El segundo nombre aparece después del primer intento.
+        Directory.CreateDirectory(Path.Combine(_source, "otra"));
+        RunCmd($"mklink /H \"{Path.Combine(_source, "otra", "enlace.bin")}\" \"{original}\"");
+
+        var result = new FileTreeCopier(CopyExclusions.Default(), withSecurity: false, progress: null, CancellationToken.None, workers: 1) { Update = true }
+            .Copy(_source, _target);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(1, result.Unchanged);
+        Assert.Equal(1, result.HardLinks);
+        File.AppendAllText(Path.Combine(_target, "otra", "enlace.bin"), "x");
+        Assert.Equal(50_001, new FileInfo(Path.Combine(_target, "original.bin")).Length);
+    }
+
+    [Fact]
     public void StopsWhenCancelled()
     {
         File.WriteAllText(Path.Combine(_source, "a.txt"), "a");

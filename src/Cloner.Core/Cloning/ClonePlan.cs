@@ -27,6 +27,12 @@ public sealed record CloneOptions
 
     /// <summary>Estilo de la tabla del destino (RF-17); nulo para conservar el del origen.</summary>
     public PartitionStyle? TargetStyle { get; init; }
+
+    /// <summary>
+    /// Si el destino tiene lo que dejó a medias un clonado anterior del mismo origen (la copia
+    /// archivo a archivo de las particiones reducidas), reanudarlo en lugar de empezar de cero.
+    /// </summary>
+    public bool Resume { get; init; } = true;
 }
 
 /// <summary>Modo de copia (RF-12).</summary>
@@ -178,6 +184,18 @@ public sealed record ClonePlan
         || (Source.PartitionStyle == PartitionStyle.Mbr && Layout.Placements.Any(p => p.Moves));
 
     public required IReadOnlyList<string> Warnings { get; init; }
+
+    /// <summary>
+    /// Clonado anterior a medias en este destino que se puede reanudar (se reanude o no, según
+    /// <see cref="CloneOptions.Resume"/>); nulo si no lo hay.
+    /// </summary>
+    public ResumePoint? Resumable { get; init; }
+
+    /// <summary>
+    /// Se reanuda <see cref="Resumable"/>: sus particiones no se borran ni se formatean, y la copia
+    /// por archivos solo copia lo que falte o haya cambiado. Lo demás se copia de nuevo.
+    /// </summary>
+    public bool Resumes { get; init; }
 
     /// <summary>Tabla de particiones del origen tal como se leyó al planificar; se revalida al ejecutar.</summary>
     internal PartitionTableInfo SourceTable { get; init; } = new(PartitionStyle.Raw, null, null, "sin leer");

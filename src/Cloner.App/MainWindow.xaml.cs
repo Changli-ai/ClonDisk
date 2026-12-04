@@ -1,12 +1,18 @@
+using System.ComponentModel;
 using System.Windows;
 using Cloner.App.ViewModels;
 using Cloner.Core.Cloning;
 using Cloner.Core.Inventory;
+using Cloner.Core.Updates;
+using Microsoft.Win32;
 
 namespace Cloner.App;
 
-/// <summary>Ventana principal: inspección de discos y particiones.</summary>
-public partial class MainWindow : Window
+/// <summary>
+/// Ventana principal: barra lateral, secciones y, en su lugar, el asistente de clonado. Mientras se
+/// clona, cerrarla equivale a pedir la cancelación.
+/// </summary>
+public partial class MainWindow : Window, ICloneDialogs
 {
     public MainWindow()
         : this(CreateViewModel())
@@ -35,12 +41,11 @@ public partial class MainWindow : Window
             MessageDialog.Confirm(this, "Arrancar desde este disco", question, "Arrancar desde este disco");
         viewModel.ShowTransferResult = (text, ok) =>
             MessageDialog.Show(this, "Arrancar desde este disco", text, ok ? MessageKind.Success : MessageKind.Error);
-        viewModel.ShowCloneWizard = createViewModel =>
+        viewModel.CloneDialogs = this;
+        if (viewModel.Updates is { } updates)
         {
-            var wizard = new CloneWindow { Owner = this };
-            wizard.ViewModel = createViewModel(wizard);
-            wizard.ShowDialog();
-        };
+            updates.ShowDialog = () => UpdateWindow.Open(this, updates);
+        }
         // Si la pantalla de carga ya leyó los discos, no se vuelven a leer.
         Loaded += async (_, _) =>
         {
@@ -48,7 +53,55 @@ public partial class MainWindow : Window
             {
                 await viewModel.RefreshCommand.ExecuteAsync(null);
             }
+
+            // Sin bloquear la ventana: si hay una versión nueva, se avisa en cuanto se sabe.
+            if (viewModel.Updates is { } startup)
+            {
+                await startup.CheckOnStartupAsync();
+            }
         };
+    }
+
+    private MainViewModel ViewModel => (MainViewModel)DataContext;
+
+    public bool ConfirmCancel() => MessageDialog.Confirm(
+        this,
+        "Cancelar el clonado",
+        "Si cancelas, el disco de destino quedará incompleto y sin tabla de particiones.",
+        "Cancelar el clonado",
+        "Seguir clonando",
+        MessageKind.Warning,
+        dangerous: true);
+
+    public string? ChooseLogDestination(string suggestedName)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Exportar el registro",
+            FileName = suggestedName,
+            DefaultExt = ".log",
+            Filter = "Registro (*.log)|*.log|Texto (*.txt)|*.txt",
+        };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    public void ShowError(string message) =>
+        MessageDialog.Show(this, "No se pudo continuar", message, MessageKind.Error);
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (ViewModel.ActiveWizard is { IsRunning: true } running)
+        {
+            // Mientras se cancela no se vuelve a preguntar: basta con esperar a que termine.
+            e.Cancel = true;
+            if (!running.IsCancelling)
+            {
+                running.CancelCommand.Execute(null);
+            }
+        }
+
+        base.OnClosing(e);
     }
 
     protected override void OnStateChanged(EventArgs e)
@@ -88,6 +141,13 @@ public partial class MainWindow : Window
     internal static MainViewModel CreateViewModel()
     {
         var inventory = new DiskInventory();
-        return new MainViewModel(inventory, new CloneService(inventory), new BootRepairService(inventory), new DiskPreparationService(inventory), new BootTransferService(inventory));
+        return new MainViewModel(inventory, new CloneService(inventory), new BootRepairService(inventory), new DiskPreparationService(inventory), new BootTransferService(inventory))
+        {
+            Updates = new UpdateViewModel(
+                new GitHubUpdateChecker(),
+                AppSettings.Load(AppSettings.DefaultPath),
+                UpdateCheck.CurrentVersion,
+                UpdateWindow.OpenInBrowser),
+        };
     }
 }

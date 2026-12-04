@@ -314,7 +314,21 @@ public class CloneExecutorTests
     public void ReadErrorStopsTheCloneAndLeavesNoValidTable()
     {
         var setup = new Setup();
-        setup.Source.ReadFault = offset => offset == 5 * MiB ? new IOException("Error de E/S en el sector 10240.") : null;
+
+        // El fallo llega cuando ya se ha escrito algo: si no, el mensaje correcto sería «no se ha
+        // escrito nada», y la prueba dependería de qué hilo va antes.
+        using var written = new ManualResetEventSlim();
+        setup.Target.AfterWrite = _ => written.Set();
+        setup.Source.ReadFault = offset =>
+        {
+            if (offset != 5 * MiB)
+            {
+                return null;
+            }
+
+            written.Wait(TimeSpan.FromSeconds(10));
+            return new IOException("Error de E/S en el sector 10240.");
+        };
 
         var result = setup.Run();
 

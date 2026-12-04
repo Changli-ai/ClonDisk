@@ -216,7 +216,9 @@ Actualiza este archivo cuando una etapa se complete o cambie una decisión.
 ## Requisitos no funcionales
 
 - Windows 10 (22H2) y Windows 11, x64. Se ejecuta con privilegios de administrador (UAC).
-- Sin conexión a internet y sin telemetría.
+- Sin telemetría. **Única conexión a internet (decisión del usuario, 04/12/2026):** al abrirse, la
+  app pregunta a GitHub cuál es la última versión publicada (una petición anónima, desactivable);
+  ver «Aviso de versiones nuevas». Clonar y todo lo demás funciona sin conexión.
 - Rendimiento limitado por los discos, no por la app: E/S secuencial con búferes de 1–4 MiB
   alineados a sector, lectura y escritura en hilos separados.
 - La interfaz no se bloquea durante el clonado.
@@ -405,7 +407,7 @@ El usuario pidió un diseño más moderno con la misma paleta. Se hizo primero u
   lee», «Actualizar discos» y «Siguiente».
 - **Ventanas emergentes redondeadas** (`Controls/RoundedWindow`, estilo `RoundedWindowStyle`): sin
   marco de Windows, esquinas de 16 px, sombra, borde y barra de título propia con su «×»; se arrastran
-  y cambian de tamaño con `WindowChrome`. Lo usan el asistente (`CloneWindow`), el selector de discos y
+  y cambian de tamaño con `WindowChrome`. Lo usan el selector de discos y
   **`MessageDialog`**, que sustituye a todos los `MessageBox` (cancelar el clonado, errores, reparar el
   arranque, limpiar y formatear; las acciones destructivas en rojo y sin Intro por defecto). El
   diálogo de guardar el registro sigue siendo el de Windows.
@@ -726,6 +728,69 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
   sigue trabajando aunque el porcentaje no se mueva (pausa de 90 s, remate). El valor avanza con una
   animación de 450 ms (`Controls/SmoothProgress.Value`, en lugar de `Value`); hacia atrás se coloca
   sin animar. Comprobado dibujando la ventana a PNG en tres momentos (el brillo cambia de sitio).
+- **Reanudar un clonado (04/12/2026).** Si se cancela o falla un clonado que copia archivo a archivo
+  (pasos `CopyFiles`: particiones NTFS reducidas), lo ya copiado se conserva y, al repetir el clonado
+  del mismo origen en el mismo destino, la copia continúa. La copia por bloques, la tabla y el remate
+  se rehacen siempre (no se mezclan instantáneas de momentos distintos).
+  - **RS-05 se mantiene:** al cancelar se siguen borrando el primer y el último MiB (el disco queda
+    «sin inicializar»); `Invalidate` solo se salta los pasos de borrado del principio de las
+    particiones de archivos, así que su NTFS «ClonDisk incompleto» sobrevive dentro de un disco sin
+    tabla.
+  - **Diario** (`Cloning/ResumePoint`, `ResumeStore`): un JSON por destino en
+    `%LOCALAPPDATA%\ClonDisk\Reanudar\destino-<sha256>.json` con origen (identificador, tamaño, serie),
+    destino (serie, ubicación, tamaño), identificador de la tabla provisional y, por partición, su
+    número en el origen, posición y tamaño en el destino y el **número de serie NTFS** (de su sector
+    de arranque) del volumen formateado. Se guarda al formatear, cada minuto durante la copia, al
+    terminar cada partición y al cancelar o fallar; se borra cuando el clonado termina bien o cuando
+    un clonado que no reanuda empieza a escribir.
+  - **Plan** (`ResumeCheck.Apply` en `CloneService.CreatePlan`, leyendo el destino en solo lectura):
+    si el diario es del mismo origen y destino, la distribución es idéntica, el destino no tiene tabla
+    (o tiene la provisional, si el proceso se mató) y cada partición conserva su serie NTFS, el plan
+    reanuda (`ClonePlan.Resumes`): quita los borrados del principio de esas particiones, no las
+    formatea y copia con `FileTreeCopier.Update`. Si algo no cuadra, avisa del motivo y empieza de
+    cero. El ejecutor lo vuelve a comprobar justo antes de escribir.
+  - **`FileTreeCopier.Update`:** salta los archivos con igual tamaño, fecha de modificación y
+    atributos (solo lectura, oculto, sistema) y sin puntos de reanálisis; recopia el resto (borrando
+    antes lo que hubiera); borra lo que solo está en el destino (salvo `System Volume Information` y
+    lo excluido); rehace los enlaces duros. `FileCopyResult.Unchanged/UnchangedBytes/Removed`.
+  - **Opciones:** `CloneOptions.Resume` (por defecto, sí). CLI: `--restart` para empezar de cero.
+    Interfaz: en la revisión, tarjeta «Se continuará el clonado anterior» con «Empezar de cero», o
+    «Continuar donde se quedó» si se eligió empezar de cero; el resultado muestra «Se puede
+    reanudar» (`CloneResult.CanResume`) y el mensaje lo explica.
+  - **Borrado del final del destino:** con la tabla reconstruida empieza detrás de la última partición
+    (`ClonePlanner.BuildRebuiltSteps`), no en el último MiB: una partición reducida suele llegar hasta
+    la GPT de respaldo, y el borrado le quitaba el final al empezar y al cancelar (lo destapó la prueba
+    con VHD: `ResumeCheck` rechazaba la reanudación). La GPT de respaldo, vieja y nueva, sigue
+    borrándose porque está siempre detrás de las particiones.
+  - **Pruebas:** 13 unitarias (`ResumeTests`, 240 en total), 2 de `FileTreeCopierTests` y
+    `VhdCloneTests.CancelledShrinkingCloneResumesWhereItStopped` (VHD de 128 MB a 64 MB con 1500
+    archivos: cancela en plena copia de archivos, reanuda y comprueba todos los archivos). Pasan como
+    administrador las 31 de integración (04/12/2026; la de reanudar, tras el arreglo anterior).
+    También se hizo determinista `CloneExecutorTests.ReadErrorStopsTheCloneAndLeavesNoValidTable`, que
+    fallaba de vez en cuando si el lector fallaba antes de que el escritor hubiera escrito nada.
+- **Aviso de versiones nuevas (04/12/2026, sin publicar).** Pedido por el usuario antes de subir la
+  reanudación: al iniciar, una ventana pequeña si hay versión nueva, y un icono visible.
+  - Motor (`Cloner.Core/Updates/UpdateCheck.cs`): `GitHubUpdateChecker` hace un `HEAD` anónimo a
+    `https://github.com/Changli-ai/ClonDisk/releases/latest` **sin seguir la redirección** y lee la
+    etiqueta de la cabecera `Location` (…/releases/tag/v0.1.7). No usa la API (que limita las
+    consultas) ni envía nada del equipo; `User-Agent: ClonDisk/<versión>`; 10 s de plazo. Las
+    versiones previas («-beta») no cuentan. La descarga es el `ClonDisk-win-x64.zip` de **esa**
+    etiqueta (`releases/download/<tag>/…`), por eso cada Release debe seguir llevando esa copia.
+  - Interfaz: `UpdateViewModel` (estado, textos, ajuste) y `UpdateWindow` (ventana redondeada:
+    «Hay una versión nueva de ClonDisk», «Descargar» —decisión del usuario: baja el .zip directamente—,
+    «Más tarde», «Ver las novedades de esta versión» y la casilla «Buscar actualizaciones al abrir
+    ClonDisk»). `MainWindow.Loaded` llama a `CheckOnStartupAsync` sin bloquear; si falla, no dice nada.
+    En la barra lateral, bajo la versión: «Buscar actualizaciones» (busca y abre la ventana con el
+    resultado: al día, error o versión nueva) o, si la hay, un aviso blanco con icono de descarga verde
+    y punto, «Versión X disponible». El navegador se abre con `explorer.exe <url>` para que no herede
+    la elevación de ClonDisk.
+  - Ajuste guardado en `%LOCALAPPDATA%\ClonDisk\ajustes.json` (`AppSettings.CheckForUpdates`, por
+    defecto sí).
+  - Pruebas: 22 unitarias (`UpdateCheckTests`, con un `HttpMessageHandler` falso: 262 en total);
+    dibujado a PNG con una versión 0.1.7 falsa. Comprobado con curl que GitHub responde 302 con la
+    etiqueta. **Al publicar la 0.1.7:** cambiar la FAQ de la web («no se conecta a internet») y el
+    sello «Sin telemetría» si hace falta, y comprobar que la 0.1.6 no avisa (no tiene esta función) y
+    que la 0.1.7 se ve al día.
 - `IDiskAccess`/`IBlockDevice` se sustituyen en las pruebas por discos en memoria
   (`MemoryDisk`) o archivos (`DiskDevice.OpenFile`), que recorren la misma E/S sin caché.
 - `Devices/DiskDevice` usa CsWin32 solo para funciones y constantes; las estructuras de los
@@ -741,8 +806,15 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
 Interfaz (rediseñada el 15/11/2026, ver «Diseño de la interfaz»): `MainWindow` tiene una barra
 lateral (`NavItem`, `AppSection`) y una sección a la derecha, elegida con
 `SectionVisibilityConverter`. Disco y Sistema usan `CopyPanelViewModel`: tarjetas de origen y
-destino (`CardContent`), selector `DiskPickerWindow` y «Siguiente», que abre `CloneWindow`
-(`CloneViewModel`) con ambos discos ya elegidos. El asistente tiene cuatro fases: opciones (modo
+destino (`CardContent`), selector `DiskPickerWindow` y «Siguiente», que abre el asistente
+(`CloneView` + `CloneViewModel`) con ambos discos ya elegidos. **Desde el 04/12/2026 el asistente
+se muestra dentro de la ventana principal**, en el lugar de la sección (antes era la ventana
+emergente `CloneWindow`, que Windows contaba como una ventana más; el usuario pidió que todo el
+proceso se viera en la principal): `MainViewModel.ActiveWizard` lo abre, «Volver» o «Terminar»
+(`CloneViewModel.CloseCommand` → `CloseRequested`) lo cierra y vuelve a leer los discos, cambiar de
+sección también lo cierra, y mientras clona la barra lateral se atenúa y no responde
+(`CanNavigate`); cerrar la ventana durante el clonado pide cancelarlo. `MainWindow` implementa
+`ICloneDialogs`. El asistente tiene cuatro fases: opciones (modo
 de copia, uso del espacio sobrante e identificadores nuevos), revisión del plan con lo que se
 borrará y la distribución en el destino, progreso con cancelación y resultado con exportación
 del registro. Partición, Migrar a Windows 11, Disco de emergencia y Clonación por red muestran
@@ -795,13 +867,10 @@ el `MainViewModel`; se ve al menos 1,5 s y después abre `MainWindow` con los da
 - **Imagen a archivo (VHDX).** No está en el alcance; valorar si se añade como alternativa al
   clon disco a disco para copias de seguridad.
 - Pendiente: herramienta del instalador y certificado de firma de código (etapa 10).
-- **Pendiente, pedido por el usuario (17/11/2026): reanudar un clonado cancelado o interrumpido.**
-  Hoy, al cancelar, el destino se queda sin tabla y el siguiente clonado empieza desde cero, aunque
-  la copia archivo a archivo de C: lleve horas (en la prueba real, ~20 MB/s a un HDD por USB 2.0).
-  Idea: conservar la partición reducida a medias (marcada «ClonDisk incompleto») y, al repetir el
-  clonado con el mismo origen y destino, saltarse los archivos que ya coincidan en tamaño y fechas;
-  rehacer siempre la parte por bloques, la tabla y el remate. Hay que decidir cómo se identifica un
-  destino reanudable sin debilitar RS-05 (que un clon incompleto no parezca válido).
+- **Reanudar un clonado (pedido el 17/11/2026, hecho el 04/12/2026, sin publicar):** ver
+  «Reanudar un clonado» en «Arquitectura». Pasan sus pruebas con VHD; falta probarlo con un
+  clonado real largo (por ejemplo, el disco del sistema a un HDD
+  menor por USB, cancelando y repitiendo).
 
 ## Comandos
 
@@ -816,6 +885,7 @@ dotnet run --project src/Cloner.Cli -- plan 1 2                   # plan de clon
 dotnet run --project src/Cloner.Cli -- clone 1 2 --virtual-only   # clona; pide escribir BORRAR
                                              # --sector: sector a sector; --no-verify: sin verificar
                                              # --extend | --proportional; --align | --no-align; --new-ids; --gpt | --mbr
+                                             # --restart: empieza de cero aunque haya un clonado a medias
                                              # sin consola: cmd /c "echo BORRAR| clondisk-cli clone …"
 dotnet run --project src/Cloner.App          # interfaz; pide elevación (UAC)
 ```

@@ -292,7 +292,9 @@ internal sealed class FakeDiskAccess : IDiskAccess
         return new FakeSnapshotSet(this, Snapshots.Count - 1, frozen);
     }
 
-    public FakeFinisher FakeFinisher { get; } = new();
+    public FakeDiskAccess(FakeFinisher? finisher = null) => FakeFinisher = finisher ?? new FakeFinisher();
+
+    public FakeFinisher FakeFinisher { get; }
 
     /// <summary>Si es falso, poner el destino sin conexión falla, como en un disco que no lo admite.</summary>
     public bool OfflineSupported { get; set; } = true;
@@ -439,17 +441,27 @@ internal sealed class FakeFinisher : ITargetFinisher
     public List<(string Volume, string Label)> Labels { get; } = [];
     public List<(string Source, string Target)> FileCopies { get; } = [];
 
+    /// <summary>Si se pidió actualizar (reanudar) en cada copia por archivos.</summary>
+    public List<bool> FileCopyUpdates { get; } = [];
+
     /// <summary>Si no es nulo, la copia por archivos lanza esta excepción.</summary>
     public Exception? FileCopyFailure { get; set; }
+
+    /// <summary>Si no es nulo, se ejecuta al copiar archivos (por ejemplo, para cancelar a mitad).</summary>
+    public Action? DuringFileCopy { get; set; }
 
     public IReadOnlyList<string> FileCopyErrors { get; set; } = [];
 
     public List<string> FileSystems { get; } = [];
 
+    /// <summary>Si no es nulo, se ejecuta al formatear (por ejemplo, para escribir un sector de arranque NTFS en la imagen).</summary>
+    public Action<string, string>? OnFormat { get; set; }
+
     public void FormatVolume(string volumePath, string label, string fileSystem = "NTFS")
     {
         Formatted.Add((volumePath, label));
         FileSystems.Add(fileSystem);
+        OnFormat?.Invoke(volumePath, fileSystem);
     }
 
     /// <summary>Si no es nula, poner la etiqueta falla con esta excepción.</summary>
@@ -465,8 +477,12 @@ internal sealed class FakeFinisher : ITargetFinisher
         Labels.Add((volumePath, label));
     }
 
-    public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, Action<long, string>? progress, CancellationToken cancellation)
+    public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, bool update, Action<long, string>? progress, CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
+        FileCopyUpdates.Add(update);
+        progress?.Invoke(400, @"\a medias.txt");
+        DuringFileCopy?.Invoke();
         cancellation.ThrowIfCancellationRequested();
         if (FileCopyFailure is not null)
         {

@@ -529,12 +529,23 @@ internal static class ClonePlanner
         CloneOptions options)
     {
         long head = PartitionTable.HeadBytes;
-        var tailClearStart = Math.Max(head, targetBytes - TailClearBytes);
+
+        // El final se borra solo detrás de la última partición: la GPT de respaldo (la antigua y la
+        // nueva) está siempre ahí. Así no se borra nada dentro de una partición, lo que estropearía
+        // una partición copiada archivo a archivo que se conserva para reanudar.
+        var partitionsEnd = layout.Placements.Select(p => p.TargetEnd)
+            .Concat(layout.Created.Select(c => c.Offset + c.Size))
+            .DefaultIfEmpty(0)
+            .Max();
+        var tailClearStart = Math.Max(Math.Max(head, targetBytes - TailClearBytes), partitionsEnd);
         var steps = new List<CloneStep>
         {
             new(CloneStepKind.Clear, 0, head, "Borrar la tabla de particiones del destino"),
-            new(CloneStepKind.Clear, tailClearStart, targetBytes - tailClearStart, "Borrar el final del destino"),
         };
+        if (tailClearStart < targetBytes)
+        {
+            steps.Add(new CloneStep(CloneStepKind.Clear, tailClearStart, targetBytes - tailClearStart, "Borrar el final del destino"));
+        }
 
         foreach (var created in layout.Created)
         {

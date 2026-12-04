@@ -12,7 +12,21 @@ using Windows.Win32.Storage.FileSystem;
 namespace Cloner.Core.FileCopy;
 
 /// <summary>Resultado de copiar un árbol de archivos.</summary>
-internal sealed record FileCopyResult(long Files, long Directories, long HardLinks, long Bytes, long Skipped, IReadOnlyList<string> Errors);
+/// <param name="Bytes">Bytes transferidos (sin contar los archivos que ya estaban iguales).</param>
+/// <param name="Skipped">Archivos excluidos (paginación, hibernación…).</param>
+/// <param name="Unchanged">Al actualizar, archivos que ya estaban iguales en el destino y no se copian.</param>
+/// <param name="UnchangedBytes">Tamaño de esos archivos.</param>
+/// <param name="Removed">Al actualizar, archivos y carpetas del destino que ya no están en el origen y se borran.</param>
+internal sealed record FileCopyResult(
+    long Files,
+    long Directories,
+    long HardLinks,
+    long Bytes,
+    long Skipped,
+    IReadOnlyList<string> Errors,
+    long Unchanged = 0,
+    long UnchangedBytes = 0,
+    long Removed = 0);
 
 /// <summary>
 /// Copia un volumen archivo a archivo conservando lo que Windows necesita para seguir
@@ -40,6 +54,14 @@ internal sealed class FileTreeCopier
     private const uint AccessSystemSecurity = 0x01000000;
     private const uint ReparseTagWof = 0x80000017;
     private const uint FileAttributeEncrypted = 0x4000;
+    private const uint ComparedAttributes = 0x1 | 0x2 | 0x4; // Solo lectura, oculto y sistema.
+    private const FILE_INFO_BY_HANDLE_CLASS FileDispositionInfoEx = (FILE_INFO_BY_HANDLE_CLASS)21;
+    private const uint DispositionDelete = 0x1;
+    private const uint DispositionPosixSemantics = 0x2;
+    private const uint DispositionIgnoreReadOnly = 0x10;
+
+    /// <summary>Lo que Windows mantiene en cada volumen; al actualizar no se borra aunque no esté en el origen.</summary>
+    private const string SystemVolumeInformation = @"\System Volume Information";
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly CopyExclusions _exclusions;
@@ -61,6 +83,9 @@ internal sealed class FileTreeCopier
     private long _hardLinks;
     private long _bytes;
     private long _skipped;
+    private long _unchanged;
+    private long _unchangedBytes;
+    private long _removed;
 
     /// <param name="withSecurity">Copiar propietario y permisos (requiere administrador).</param>
     /// <param name="progress">Recibe los bytes copiados hasta el momento y la ruta en curso; nunca desde dos hilos a la vez.</param>
@@ -80,6 +105,14 @@ internal sealed class FileTreeCopier
             _withSacl = Privileges.TryEnable(Privileges.Security);
         }
     }
+
+    /// <summary>
+    /// Actualizar un destino que ya tiene parte de la copia (reanudar un clonado): los archivos que
+    /// ya están iguales (mismo tamaño, fecha de modificación y atributos) no se copian, los distintos
+    /// se sustituyen y lo que el destino tenga y el origen no se borra. Sin esta opción, el destino
+    /// debe estar vacío.
+    /// </summary>
+    internal bool Update { get; init; }
 
     /// <summary>Copiar los nombres cortos 8.3 (por defecto, sí).</summary>
     internal bool ShortNames { get; init; } = true;
@@ -150,25 +183,38 @@ internal sealed class FileTreeCopier
         }
 
         Report(force: true, string.Empty);
-        return new FileCopyResult(_files, _directories, _hardLinks, _bytes, _skipped, _errors.ToList());
+        return new FileCopyResult(_files, _directories, _hardLinks, _bytes, _skipped, _errors.ToList(), _unchanged, _unchangedBytes, _removed);
     }
 
     /// <summary>Recorre una carpeta: crea sus subcarpetas y encola sus archivos.</summary>
     private void Walk(string source, string target, string relative, int depth, BlockingCollection<FileJob> queue)
     {
+        // Al actualizar, lo que ya hay en la carpeta del destino: lo que no se empareje con el origen se borra al final.
+        var existing = Update
+            ? Enumerate(target).ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            : null;
+
         foreach (var entry in Enumerate(source))
         {
             _token.ThrowIfCancellationRequested();
             var relativePath = relative + entry.Name;
             var sourcePath = source + entry.Name;
             var targetPath = target + entry.Name;
-            var isDirectory = (entry.Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY) != 0;
-            var isReparse = (entry.Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && entry.ReparseTag != ReparseTagWof;
+            var isDirectory = entry.IsDirectory;
+            var isReparse = entry.IsReparse && entry.ReparseTag != ReparseTagWof;
+            FindEntry? had = existing is not null && existing.Remove(entry.Name, out var found) ? found : null;
 
             if (isDirectory)
             {
                 Try(relativePath, () =>
                 {
+                    // Una carpeta normal se conserva con su contenido; un archivo, una unión o un
+                    // enlace con su nombre se sustituyen.
+                    if (had is { } old && (!old.IsDirectory || old.IsReparse || isReparse))
+                    {
+                        Remove(targetPath, old);
+                    }
+
                     Directory.CreateDirectory(targetPath);
                     var info = CopyMetadata(sourcePath, targetPath, isReparse);
                     Interlocked.Increment(ref _directories);
@@ -193,7 +239,68 @@ internal sealed class FileTreeCopier
                 continue;
             }
 
-            queue.Add(new FileJob(sourcePath, targetPath, relativePath, entry.ShortName, isReparse), _token);
+            if (had is { IsDirectory: true } directory)
+            {
+                // Donde el origen tiene un archivo, el destino tenía una carpeta: se borra.
+                var removed = false;
+                Try(relativePath, () =>
+                {
+                    Remove(targetPath, directory);
+                    removed = true;
+                });
+                if (!removed)
+                {
+                    continue;
+                }
+
+                had = null;
+            }
+
+            queue.Add(new FileJob(sourcePath, targetPath, relativePath, entry.ShortName, isReparse, had), _token);
+        }
+
+        // Lo que el destino tiene y el origen ya no (salvo lo que mantiene Windows) se borra.
+        foreach (var leftover in existing?.Values ?? Enumerable.Empty<FindEntry>())
+        {
+            _token.ThrowIfCancellationRequested();
+            var relativePath = relative + leftover.Name;
+            if (relativePath.StartsWith(SystemVolumeInformation, StringComparison.OrdinalIgnoreCase)
+                || (!leftover.IsDirectory && _exclusions.Excludes(relativePath)))
+            {
+                continue;
+            }
+
+            Try(relativePath, () => Remove(target + leftover.Name, leftover));
+        }
+    }
+
+    /// <summary>
+    /// Borra del destino un archivo, enlace o unión (sin seguirlo) o una carpeta con todo su
+    /// contenido, aunque sean de solo lectura o de otro propietario (privilegio de restauración).
+    /// </summary>
+    private void Remove(string path, FindEntry entry)
+    {
+        if (entry.IsDirectory && !entry.IsReparse)
+        {
+            foreach (var child in Enumerate(path + "\\"))
+            {
+                _token.ThrowIfCancellationRequested();
+                Remove(path + "\\" + child.Name, child);
+            }
+        }
+
+        DeleteEntry(path);
+        Interlocked.Increment(ref _removed);
+    }
+
+    private static unsafe void DeleteEntry(string path)
+    {
+        using var handle = Open(path, Delete, FILE_CREATION_DISPOSITION.OPEN_EXISTING, reparse: true);
+        var flags = DispositionDelete | DispositionPosixSemantics | DispositionIgnoreReadOnly;
+        if (!PInvoke.SetFileInformationByHandle((HANDLE)handle.DangerousGetHandle(), FileDispositionInfoEx, &flags, sizeof(uint)))
+        {
+            var error = Marshal.GetLastPInvokeError();
+            throw new IOException(new Win32Exception(error).Message, new Win32Exception(error));
         }
     }
 
@@ -227,6 +334,34 @@ internal sealed class FileTreeCopier
         using var source = Open(job.SourcePath, GenericRead | (_withSacl ? AccessSystemSecurity : 0), FILE_CREATION_DISPOSITION.OPEN_EXISTING, job.Reparse);
         var identity = FileIdentity(source);
         var linked = identity.Links > 1;
+
+        if (job.Existing is { } previous)
+        {
+            if (Unchanged(job, identity, previous))
+            {
+                if (linked)
+                {
+                    // Los demás nombres de este archivo que falten en el destino se enlazan a este.
+                    lock (_linked)
+                    {
+                        if (!_linked.TryGetValue(identity.Key, out var first) || first is null)
+                        {
+                            _linked[identity.Key] = job.TargetPath;
+                        }
+                    }
+                }
+
+                Interlocked.Increment(ref _unchanged);
+                Interlocked.Add(ref _unchangedBytes, identity.Size);
+                Report(force: false, job.RelativePath);
+                return;
+            }
+
+            // Copia de un intento anterior que no coincide (cambió en el origen o quedó a medias).
+            DeleteEntry(job.TargetPath);
+            Interlocked.Increment(ref _removed);
+        }
+
         if (linked)
         {
             string? existing;
@@ -373,7 +508,7 @@ internal sealed class FileTreeCopier
             }
 
             _sinceProgress.Restart();
-            _progress(Interlocked.Read(ref _bytes), path);
+            _progress(Interlocked.Read(ref _bytes) + Interlocked.Read(ref _unchangedBytes), path);
         }
     }
 
@@ -396,15 +531,35 @@ internal sealed class FileTreeCopier
         return info;
     }
 
-    private static ((uint Serial, ulong Index) Key, uint Links) FileIdentity(SafeFileHandle handle)
+    private static SourceFacts FileIdentity(SafeFileHandle handle)
     {
         if (!PInvoke.GetFileInformationByHandle(handle, out var info))
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
-        return ((info.dwVolumeSerialNumber, ((ulong)info.nFileIndexHigh << 32) | info.nFileIndexLow), info.nNumberOfLinks);
+        return new SourceFacts(
+            (info.dwVolumeSerialNumber, ((ulong)info.nFileIndexHigh << 32) | info.nFileIndexLow),
+            info.nNumberOfLinks,
+            ((long)info.nFileSizeHigh << 32) | info.nFileSizeLow,
+            ((long)(uint)info.ftLastWriteTime.dwHighDateTime << 32) | (uint)info.ftLastWriteTime.dwLowDateTime,
+            info.dwFileAttributes);
     }
+
+    /// <summary>
+    /// El archivo del destino es una copia terminada del de origen: mismo tamaño, fecha de
+    /// modificación y atributos. La fecha se pone al terminar de copiar, así que una copia que se
+    /// quedó a medias no coincide. Los enlaces simbólicos y las uniones se rehacen siempre.
+    /// </summary>
+    private static bool Unchanged(FileJob job, SourceFacts source, FindEntry target) =>
+        !job.Reparse
+        && !target.IsDirectory
+        && !target.IsReparse
+        && target.Size == source.Size
+        && target.LastWrite == source.LastWrite
+        && (target.Attributes & ComparedAttributes) == (source.Attributes & ComparedAttributes);
+
+    private readonly record struct SourceFacts((uint Serial, ulong Index) Key, uint Links, long Size, long LastWrite, uint Attributes);
 
     /// <summary>
     /// Nombre corto 8.3 sobre el identificador ya abierto (con acceso de borrado): solo con
@@ -485,11 +640,17 @@ internal sealed class FileTreeCopier
 
     private static string WithSeparator(string path) => path.EndsWith('\\') ? path : path + "\\";
 
-    private sealed record FileJob(string SourcePath, string TargetPath, string RelativePath, string? ShortName, bool Reparse);
+    /// <param name="Existing">Al actualizar, lo que ya hay en el destino con ese nombre (un archivo).</param>
+    private sealed record FileJob(string SourcePath, string TargetPath, string RelativePath, string? ShortName, bool Reparse, FindEntry? Existing = null);
 
     private sealed record DirectoryDone(string TargetPath, string RelativePath, FILE_BASIC_INFO Info, bool Reparse, string? ShortName, int Depth);
 
-    private readonly record struct FindEntry(string Name, string? ShortName, uint Attributes, uint ReparseTag);
+    private readonly record struct FindEntry(string Name, string? ShortName, uint Attributes, uint ReparseTag, long Size, long LastWrite)
+    {
+        public bool IsDirectory => (Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_DIRECTORY) != 0;
+
+        public bool IsReparse => (Attributes & (uint)FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    }
 
     private static unsafe List<FindEntry> Enumerate(string directory)
     {
@@ -523,7 +684,13 @@ internal sealed class FileTreeCopier
                 }
 
                 var shortName = data.cAlternateFileName.ToString();
-                entries.Add(new FindEntry(name, shortName.Length > 0 ? shortName : null, data.dwFileAttributes, data.dwReserved0));
+                entries.Add(new FindEntry(
+                    name,
+                    shortName.Length > 0 ? shortName : null,
+                    data.dwFileAttributes,
+                    data.dwReserved0,
+                    ((long)data.nFileSizeHigh << 32) | data.nFileSizeLow,
+                    ((long)(uint)data.ftLastWriteTime.dwHighDateTime << 32) | (uint)data.ftLastWriteTime.dwLowDateTime));
             }
             while (PInvoke.FindNextFile(find, &data));
         }

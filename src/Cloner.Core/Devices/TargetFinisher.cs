@@ -77,8 +77,8 @@ internal sealed class TargetFinisher(IDiskInventory inventory) : ITargetFinisher
         }
     }
 
-    public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, Action<long, string>? progress, CancellationToken cancellation) =>
-        new FileTreeCopier(exclusions, withSecurity: true, progress, cancellation).Copy(sourceRoot, targetRoot);
+    public FileCopyResult CopyFiles(string sourceRoot, string targetRoot, CopyExclusions exclusions, bool update, Action<long, string>? progress, CancellationToken cancellation) =>
+        new FileTreeCopier(exclusions, withSecurity: true, progress, cancellation) { Update = update }.Copy(sourceRoot, targetRoot);
 
     private static string WithSeparator(string path) => path.EndsWith('\\') ? path : path + "\\";
 

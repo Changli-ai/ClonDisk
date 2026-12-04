@@ -48,6 +48,24 @@ internal static partial class CloneLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Copiados los archivos de {Partition}: {Files} archivos, {Directories} carpetas, {Links} enlaces duros, {Bytes} bytes; {Skipped} excluidos y {Errors} con error.")]
     public static partial void FilesCopied(ILogger logger, string partition, long files, long directories, long links, long bytes, long skipped, int errors);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Se reanuda un clonado anterior: {Partitions} particiones con archivos ya copiados ({Bytes} bytes).")]
+    public static partial void Resuming(ILogger logger, int partitions, long bytes);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Partition}: se reanuda la copia por archivos sin formatear.")]
+    public static partial void ResumingPartition(ILogger logger, string partition);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Partition}: {Unchanged} archivos ya estaban copiados ({Bytes} bytes) y se han borrado {Removed} elementos que sobraban o estaban a medias.")]
+    public static partial void FilesUpdated(ILogger logger, string partition, long unchanged, long bytes, long removed);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Partition}: no se encontró su NTFS recién formateado; si el clonado se interrumpe, no se podrá reanudar.")]
+    public static partial void ResumeUnavailable(ILogger logger, string partition);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No se pudo guardar el punto de reanudación: {Reason}")]
+    public static partial void ResumeSaveFailed(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Se conserva lo copiado archivo a archivo ({Bytes} bytes) para reanudar el clonado.")]
+    public static partial void ResumeKept(ILogger logger, long bytes);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "No se pudo poner la etiqueta del origen al volumen del clon: {Reason}")]
     public static partial void LabelFailed(ILogger logger, string reason);
 

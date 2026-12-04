@@ -74,8 +74,11 @@ void WriteHelp(TextWriter output)
     output.WriteLine("                              Si el destino es más pequeño, las particiones NTFS de datos se");
     output.WriteLine("                              reducen y se copian archivo a archivo, si sus datos caben.");
     output.WriteLine("      --no-verify             No relee el destino para compararlo al terminar.");
+    output.WriteLine("      --restart               Empieza de cero aunque el destino tenga un clonado anterior a");
+    output.WriteLine("                              medias del mismo origen (por defecto, la copia archivo a");
+    output.WriteLine("                              archivo se reanuda donde se quedó).");
     output.WriteLine("      --virtual-only          Solo admite destinos virtuales (VHD/VHDX), para pruebas.");
-    output.WriteLine("  repair-boot <disco>         Rehace el arranque de un clon de Windows que no arranca (por");
+    output.WriteLine("  repair-boot <disco>        Rehace el arranque de un clon de Windows que no arranca (por");
     output.WriteLine("                              ejemplo, 0xc000000e): lo pone en línea, corrige la letra C:");
     output.WriteLine("                              en su registro y ejecuta bcdboot. No borra datos.");
     output.WriteLine("  own-boot <disco>            Hace que el Windows en uso arranque con la partición EFI de su");

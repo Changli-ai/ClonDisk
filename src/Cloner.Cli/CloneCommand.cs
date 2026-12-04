@@ -24,7 +24,7 @@ internal static class CloneCommand
         if (!TryParse(args, out var source, out var target, out var options, out var error))
         {
             Console.Error.WriteLine(error);
-            Console.Error.WriteLine("Uso: clondisk-cli " + (execute ? "clone" : "plan") + " <disco origen> <disco destino> [--sector] [--extend|--proportional] [--align|--no-align] [--new-ids] [--gpt|--mbr] [--no-verify] [--virtual-only]");
+            Console.Error.WriteLine("Uso: clondisk-cli " + (execute ? "clone" : "plan") + " <disco origen> <disco destino> [--sector] [--extend|--proportional] [--align|--no-align] [--new-ids] [--gpt|--mbr] [--no-verify] [--restart] [--virtual-only]");
             return Usage;
         }
 
@@ -83,6 +83,10 @@ internal static class CloneCommand
         output.WriteLine();
         output.WriteLine($"  {CloneText.CopyAmount(plan)}. Verificación al terminar: {(plan.Options.Verify ? "sí" : "no")}.");
         output.WriteLine($"  Tabla de particiones del destino: {CloneText.TableStyle(plan)}.");
+        if (plan.Resumes)
+        {
+            output.WriteLine("  Se reanuda el clonado anterior a medias (ver los avisos). Para empezar de cero, añade --restart.");
+        }
         if (CloneText.OwnBoot(plan) is { } boot)
         {
             output.WriteLine($"  {boot}");
@@ -217,6 +221,9 @@ internal static class CloneCommand
                     break;
                 case "--virtual-only":
                     options = options with { VirtualTargetOnly = true };
+                    break;
+                case "--restart":
+                    options = options with { Resume = false };
                     break;
                 default:
                     if (!int.TryParse(arg, NumberStyles.None, CultureInfo.InvariantCulture, out var number))

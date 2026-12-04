@@ -25,15 +25,21 @@ internal sealed class CloneExecutor
     internal const string IncompleteLabel = "ClonDisk incompleto";
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("es-ES");
 
+    /// <summary>Cada cuánto se guarda lo copiado archivo a archivo en el punto de reanudación.</summary>
+    private static readonly TimeSpan ResumeSaveInterval = TimeSpan.FromMinutes(1);
+
     private readonly IDiskAccess _access;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
+    private readonly IResumeStore? _resume;
 
-    public CloneExecutor(IDiskAccess access, ILogger log, TimeProvider? time = null)
+    /// <param name="resume">Dónde guardar el punto de reanudación de la copia por archivos; nulo para no guardarlo.</param>
+    public CloneExecutor(IDiskAccess access, ILogger log, TimeProvider? time = null, IResumeStore? resume = null)
     {
         _access = access;
         _log = log;
         _time = time ?? TimeProvider.System;
+        _resume = resume;
     }
 
     public CloneResult Execute(ClonePlan plan, IProgress<CloneProgress>? progress, CancellationToken cancellation)
@@ -80,6 +86,19 @@ internal sealed class CloneExecutor
 
             BuiltTable? built = null;
             CheckTargetTable(target, plan);
+            if (plan.Resumes)
+            {
+                // Antes de escribir nada: lo que se va a reanudar sigue en el destino.
+                var reason = ResumeCheck.TargetMismatch(plan, plan.Resumable!, (offset, length) => ReadBytes(target, offset, length));
+                if (reason is not null)
+                {
+                    throw new CloneException($"No se puede reanudar el clonado anterior: {reason}. Vuelve a revisar el clonado");
+                }
+
+                state.Journal = plan.Resumable;
+                CloneLog.Resuming(_log, plan.Resumable!.Partitions.Count, plan.Resumable.BytesCopied);
+            }
+
             cancellation.ThrowIfCancellationRequested();
 
             using (_access.LockVolumes(Volumes(plan.TargetPartitions), dismount: true))
@@ -104,6 +123,12 @@ internal sealed class CloneExecutor
                 var dataBytes = ranges.Where(r => r.Step.WritesData).Sum(r => r.Length);
                 var fileBytes = plan.FileSteps.Sum(s => s.ExpectedBytes);
                 meter = new ProgressMeter(ranges.Sum(r => r.Length) + (plan.Options.Verify ? dataBytes : 0) + fileBytes, _time);
+
+                // Lo que hubiera a medias de otro clonado en este destino se va a sobrescribir.
+                if (!plan.Resumes)
+                {
+                    ForgetResume(plan);
+                }
 
                 state.Phase = ClonePhase.Copying;
                 var written = Copy(plan, ranges, source, target, head, built, volumes, state, meter, progress, cancellation);
@@ -171,6 +196,11 @@ internal sealed class CloneExecutor
                 : state.Verified
                     ? "El destino es idéntico a lo leído del origen."
                     : "La copia ha terminado, pero no se ha verificado.";
+            if (plan.Resumes)
+            {
+                summary += $" Se ha reanudado el clonado anterior: {state.UnchangedFiles.ToString("N0", Culture)} archivos ya estaban copiados y no se han repetido.";
+            }
+
             if (state.FileErrors > 0)
             {
                 summary += $" {state.FileErrors.ToString("N0", Culture)} archivos o carpetas no se pudieron copiar; están en el registro.";
@@ -192,6 +222,9 @@ internal sealed class CloneExecutor
                 summary += " El clon tiene los identificadores del original y se ha dejado sin conexión en este equipo para que Windows no se los cambie.";
             }
 
+            // Terminado: ya no hay nada que reanudar.
+            state.Journal = null;
+            ForgetResume(plan);
             return Finish(state, started, CloneOutcome.Succeeded, summary);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -199,7 +232,7 @@ internal sealed class CloneExecutor
             var message = state.TargetComplete
                 ? "La copia había terminado, pero la verificación se canceló."
                 : state.TargetModified
-                    ? "El destino ha quedado incompleto y sin tabla de particiones."
+                    ? "El destino ha quedado incompleto y sin tabla de particiones." + ResumeHint(state)
                     : "No se llegó a escribir en el destino.";
             return Finish(state, started, CloneOutcome.Cancelled, message);
         }
@@ -210,7 +243,7 @@ internal sealed class CloneExecutor
             var message = reason.TrimEnd('.') + "." + (state.TargetComplete
                 ? " La copia de los datos terminó y se verificó, pero el clon no se pudo ajustar."
                 : state.TargetModified
-                    ? " El destino ha quedado incompleto y sin tabla de particiones."
+                    ? " El destino ha quedado incompleto y sin tabla de particiones." + ResumeHint(state)
                     : " No se ha escrito nada en el destino.");
             return Finish(state, started, CloneOutcome.Failed, message);
         }
@@ -768,7 +801,7 @@ internal sealed class CloneExecutor
         {
             try
             {
-                CopyFileSteps(plan, volumes, sources, state, meter, progress, cancellation);
+                CopyFileSteps(plan, target, volumes, sources, state, meter, progress, cancellation);
             }
             catch
             {
@@ -857,6 +890,7 @@ internal sealed class CloneExecutor
     /// </summary>
     private void CopyFileSteps(
         ClonePlan plan,
+        IBlockDevice target,
         IReadOnlyDictionary<long, string> volumes,
         VolumeSources sources,
         RunState state,
@@ -870,14 +904,25 @@ internal sealed class CloneExecutor
             var partition = step.Partition!;
             var name = DescribePartition(partition);
             var targetVolume = volumes[step.Offset];
-            progress?.Report(meter.Snapshot(ClonePhase.Copying, $"Formateando {name} en el destino"));
-            finisher.FormatVolume(targetVolume, IncompleteLabel);
-            CloneLog.VolumeFormatted(_log, name, step.Length);
+
+            // Al reanudar, la partición ya tiene su NTFS con parte de los archivos: no se formatea.
+            var resumed = plan.Resumes && state.Journal!.Partitions.Any(p => p.TargetOffset == step.Offset);
+            if (resumed)
+            {
+                CloneLog.ResumingPartition(_log, name);
+            }
+            else
+            {
+                progress?.Report(meter.Snapshot(ClonePhase.Copying, $"Formateando {name} en el destino"));
+                finisher.FormatVolume(targetVolume, IncompleteLabel);
+                CloneLog.VolumeFormatted(_log, name, step.Length);
+                RememberForResume(plan, target, step, name, state);
+            }
 
             var sourceRoot = step.FromSnapshot ? sources.Snapshots!.RootFor(partition.Volume!.Path) : partition.Volume!.Path;
             var exclusions = plan.SourceIsSystemDisk ? CopyExclusions.ForVolume(partition.DriveLetter) : CopyExclusions.Default();
             long reported = 0;
-            var result = finisher.CopyFiles(sourceRoot, targetVolume, exclusions, (bytes, path) =>
+            var result = finisher.CopyFiles(sourceRoot, targetVolume, exclusions, resumed, (bytes, path) =>
             {
                 meter.Advance(bytes - reported);
                 reported = bytes;
@@ -885,13 +930,24 @@ internal sealed class CloneExecutor
                 {
                     progress?.Report(meter.Snapshot(ClonePhase.Copying, $"{name}: {path}"));
                 }
+
+                state.FileBytesInStep = bytes;
+                SaveResumeProgress(state, force: false);
             }, cancellation);
 
             // Lo estimado era lo usado del volumen; se ajusta a lo que de verdad se copió.
             meter.Advance(Math.Max(0, step.ExpectedBytes - reported));
             state.BytesWritten += result.Bytes;
             state.FileErrors += result.Errors.Count;
+            state.UnchangedFiles += result.Unchanged;
+            state.FileBytesDone += result.Bytes + result.UnchangedBytes;
+            state.FileBytesInStep = 0;
+            SaveResumeProgress(state, force: true);
             CloneLog.FilesCopied(_log, name, result.Files, result.Directories, result.HardLinks, result.Bytes, result.Skipped, result.Errors.Count);
+            if (resumed)
+            {
+                CloneLog.FilesUpdated(_log, name, result.Unchanged, result.UnchangedBytes, result.Removed);
+            }
             foreach (var error in result.Errors)
             {
                 CloneLog.FileNotCopied(_log, error);
@@ -908,6 +964,83 @@ internal sealed class CloneExecutor
             }
         }
     }
+
+    /// <summary>
+    /// Anota en el punto de reanudación la partición recién formateada, con el número de serie de
+    /// su NTFS, para poder reconocerla si el clonado se interrumpe.
+    /// </summary>
+    private void RememberForResume(ClonePlan plan, IBlockDevice target, CloneStep step, string name, RunState state)
+    {
+        if (_resume is null)
+        {
+            return;
+        }
+
+        var serial = ResumeCheck.NtfsSerial(ReadBytes(target, step.Offset, target.SectorSize));
+        if (serial is null)
+        {
+            CloneLog.ResumeUnavailable(_log, name);
+            return;
+        }
+
+        var now = _time.GetUtcNow().UtcDateTime;
+        var table = PartitionTable.Read(ReadBytes(target, 0, PartitionTable.HeadBytes), target.SectorSize);
+        var journal = state.Journal ?? ResumePoint.Start(plan, table.Identifier, now);
+        state.Journal = journal with
+        {
+            Partitions = [.. journal.Partitions, new ResumePartition(step.Partition!.Number, step.Offset, step.Length, serial.Value)],
+        };
+        SaveResumeProgress(state, force: true);
+    }
+
+    /// <summary>Guarda cuánto se lleva copiado archivo a archivo: cada minuto y al terminar cada partición.</summary>
+    private void SaveResumeProgress(RunState state, bool force)
+    {
+        if (_resume is null || state.Journal is null)
+        {
+            return;
+        }
+
+        if (!force && _time.GetElapsedTime(state.JournalSaved) < ResumeSaveInterval)
+        {
+            return;
+        }
+
+        state.JournalSaved = _time.GetTimestamp();
+        state.Journal = state.Journal with
+        {
+            BytesCopied = state.FileBytesDone + state.FileBytesInStep,
+            UpdatedUtc = _time.GetUtcNow().UtcDateTime,
+        };
+        try
+        {
+            _resume.Save(state.Journal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            CloneLog.ResumeSaveFailed(_log, ex.Message);
+        }
+    }
+
+    /// <summary>Olvida el clonado a medias que hubiera en el destino: se va a sobrescribir o ya ha terminado.</summary>
+    private void ForgetResume(ClonePlan plan)
+    {
+        try
+        {
+            _resume?.Delete(plan.Target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            CloneLog.ResumeSaveFailed(_log, ex.Message);
+        }
+    }
+
+    /// <summary>Lo copiado archivo a archivo se conserva para reanudar.</summary>
+    private static bool KeepsResume(RunState state) => state.Journal is { Partitions.Count: > 0 };
+
+    private static string ResumeHint(RunState state) => KeepsResume(state)
+        ? " Lo ya copiado archivo a archivo se conserva: si vuelves a clonar el mismo origen en este destino, el clonado continuará donde se quedó."
+        : string.Empty;
 
     /// <summary>
     /// Si la copia por archivos falla o se cancela, el destino se deja sin tabla. Antes hay que
@@ -1118,11 +1251,16 @@ internal sealed class CloneExecutor
         return mismatches;
     }
 
-    /// <summary>Vuelve a borrar la tabla y el final del destino para que no parezca un disco válido.</summary>
+    /// <summary>
+    /// Vuelve a borrar la tabla y el final del destino para que no parezca un disco válido (RS-05).
+    /// El principio de las particiones que se copian archivo a archivo no se borra: sin tabla no
+    /// son visibles y conservan lo ya copiado para poder reanudar el clonado.
+    /// </summary>
     private void Invalidate(ClonePlan plan, IBlockDevice target)
     {
         using var zeros = new AlignedBuffer(ChunkBytes);
-        foreach (var step in plan.Steps.Where(s => s.Kind == CloneStepKind.Clear))
+        var fileParts = plan.FileSteps.Select(s => s.Offset).ToHashSet();
+        foreach (var step in plan.Steps.Where(s => s.Kind == CloneStepKind.Clear && !fileParts.Contains(s.Offset)))
         {
             for (var offset = step.Offset; offset < step.End; offset += ChunkBytes)
             {
@@ -1149,6 +1287,14 @@ internal sealed class CloneExecutor
 
     private CloneResult Finish(RunState state, long started, CloneOutcome outcome, string message)
     {
+        // Sin terminar, se guarda lo copiado hasta ahora para poder reanudar.
+        var canResume = outcome != CloneOutcome.Succeeded && KeepsResume(state) && _resume is not null;
+        if (canResume)
+        {
+            SaveResumeProgress(state, force: true);
+            CloneLog.ResumeKept(_log, state.Journal!.BytesCopied);
+        }
+
         var result = new CloneResult
         {
             Outcome = outcome,
@@ -1158,6 +1304,7 @@ internal sealed class CloneExecutor
             Verified = state.Verified,
             TargetLeftOffline = state.LeftOffline && outcome == CloneOutcome.Succeeded,
             BootRebuilt = state.BootRebuilt && outcome == CloneOutcome.Succeeded,
+            CanResume = canResume,
             BytesWritten = state.BytesWritten,
             Elapsed = _time.GetElapsedTime(started),
             DataHash = state.DataHash,
@@ -1248,6 +1395,21 @@ internal sealed class CloneExecutor
 
         /// <summary>Por qué no se pudo hacer el arranque propio del clon, si falló.</summary>
         public string? BootNote { get; set; }
+
+        /// <summary>Punto de reanudación de la copia por archivos, o nulo si aún no hay nada que reanudar.</summary>
+        public ResumePoint? Journal { get; set; }
+
+        /// <summary>Momento (marca de tiempo) en que se guardó por última vez el punto de reanudación.</summary>
+        public long JournalSaved { get; set; }
+
+        /// <summary>Bytes de archivos ya en el destino en las particiones terminadas.</summary>
+        public long FileBytesDone { get; set; }
+
+        /// <summary>Bytes de archivos ya en el destino en la partición en curso.</summary>
+        public long FileBytesInStep { get; set; }
+
+        /// <summary>Archivos que, al reanudar, ya estaban copiados.</summary>
+        public long UnchangedFiles { get; set; }
     }
 
     private readonly record struct Chunk(AlignedBuffer Buffer, int Length, long Offset, bool IsClear, string Item);

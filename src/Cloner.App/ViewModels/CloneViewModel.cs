@@ -231,7 +231,7 @@ public sealed partial class CloneViewModel : ObservableObject
     public bool IsFinished => Stage == CloneStage.Finished;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ReviewCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReviewCommand), nameof(ToggleResumeCommand))]
     public partial bool IsPlanning { get; set; }
 
     /// <summary>Motivos por los que no se puede clonar con la selección actual.</summary>
@@ -315,8 +315,40 @@ public sealed partial class CloneViewModel : ObservableObject
 
     private bool CanReview => Source is not null && Target is not null && !IsPlanning;
 
+    /// <summary>
+    /// Si el destino tiene un clonado anterior a medias del mismo origen, se reanuda (por defecto) o
+    /// se empieza de cero.
+    /// </summary>
+    public bool Resume { get; private set; } = true;
+
+    /// <summary>El plan reanuda un clonado anterior: se ofrece empezar de cero.</summary>
+    public bool CanRestart => Plan is { Resumes: true };
+
+    /// <summary>Hay un clonado anterior que se podría reanudar, pero se eligió empezar de cero.</summary>
+    public bool CanResumeInstead => Plan is { Resumes: false, Resumable: not null };
+
+    public bool HasResumeChoice => CanRestart || CanResumeInstead;
+
+    public string ResumeTitle => CanRestart
+        ? "Se continuará el clonado anterior"
+        : "Hay un clonado anterior a medias en este destino";
+
+    public string ResumeText => CanRestart
+        ? "Lo que ya se había copiado archivo a archivo se conserva y solo se copia lo que falta o ha cambiado. La copia por bloques y la tabla de particiones se rehacen siempre."
+        : "Se empezará de cero y se borrará lo que ya estaba copiado. Si lo prefieres, puedes continuar donde se quedó.";
+
     [RelayCommand(CanExecute = nameof(CanReview))]
-    private async Task ReviewAsync()
+    private Task ReviewAsync() => PlanAsync(toReview: true);
+
+    /// <summary>Cambia entre reanudar el clonado anterior y empezar de cero, y rehace el plan.</summary>
+    [RelayCommand(CanExecute = nameof(CanReview))]
+    private Task ToggleResumeAsync()
+    {
+        Resume = !Resume;
+        return PlanAsync(toReview: false);
+    }
+
+    private async Task PlanAsync(bool toReview)
     {
         Problems.Clear();
         IsPlanning = true;
@@ -331,6 +363,7 @@ public sealed partial class CloneViewModel : ObservableObject
                 Sizing = Sizing,
                 NewIdentifiers = NewIdentifiers,
                 TargetStyle = TargetStyle,
+                Resume = Resume,
             };
             var result = await Task.Run(() => _service.CreatePlan(source, target, options));
             if (result.Plan is not { } plan)
@@ -340,11 +373,16 @@ public sealed partial class CloneViewModel : ObservableObject
                     Problems.Add(problem);
                 }
 
+                // Los problemas se muestran en la página de opciones.
+                Stage = CloneStage.Select;
                 return;
             }
 
             ShowPlan(plan);
-            Stage = CloneStage.Review;
+            if (toReview)
+            {
+                Stage = CloneStage.Review;
+            }
         }
         finally
         {
@@ -356,6 +394,7 @@ public sealed partial class CloneViewModel : ObservableObject
     private void Back()
     {
         ConfirmErase = false;
+        Resume = true;
         Stage = CloneStage.Select;
     }
 
@@ -407,6 +446,26 @@ public sealed partial class CloneViewModel : ObservableObject
         _cancellation.Cancel();
     }
 
+    /// <summary>Pide a la ventana principal que cierre el asistente y vuelva a la sección elegida.</summary>
+    public event EventHandler? CloseRequested;
+
+    /// <summary>Salir del asistente. Mientras se copia equivale a pedir la cancelación.</summary>
+    [RelayCommand]
+    private void Close()
+    {
+        if (IsRunning)
+        {
+            if (!IsCancelling)
+            {
+                Cancel();
+            }
+
+            return;
+        }
+
+        CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     private bool CanExportLog => LogPath is not null;
 
     [RelayCommand(CanExecute = nameof(CanExportLog))]
@@ -451,6 +510,7 @@ public sealed partial class CloneViewModel : ObservableObject
             nameof(Plan), nameof(SourceSummary), nameof(TargetSummary), nameof(EraseTitle), nameof(ErasedItems),
             nameof(CopySummary), nameof(Warnings), nameof(HasWarnings), nameof(ConfirmText),
             nameof(LayoutLines), nameof(HasLayout),
+            nameof(CanRestart), nameof(CanResumeInstead), nameof(HasResumeChoice), nameof(ResumeTitle), nameof(ResumeText),
         })
         {
             OnPropertyChanged(name);
@@ -497,6 +557,11 @@ public sealed partial class CloneViewModel : ObservableObject
         if (result.BootRebuilt)
         {
             details.Add(new PropertyRow("Arranque del clon", "Rehecho con bcdboot"));
+        }
+
+        if (result.CanResume)
+        {
+            details.Add(new PropertyRow("Se puede reanudar", "Sí: vuelve a clonar el mismo origen en este destino"));
         }
 
         if (result.DataHash is not null)

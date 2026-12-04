@@ -287,6 +287,68 @@ public sealed class VhdCloneTests : IDisposable
     }
 
     [AdminFact]
+    public async Task CancelledShrinkingCloneResumesWhereItStopped()
+    {
+        var source = NewDisk("origen.vhd", 128, label: "ORIGEN");
+        var target = NewDisk("destino.vhd", 64);
+        var expected = WriteSampleFile(source);
+        var root = source.Info().Partitions.Single(p => p.Volume?.Label == "ORIGEN").Volume!.Path;
+
+        // Muchos archivos pequeños: la copia archivo a archivo dura lo bastante para cancelarla a medias.
+        var batch = Path.Combine(root, "Lote");
+        Directory.CreateDirectory(batch);
+        var random = new Random(7);
+        for (var i = 0; i < 1500; i++)
+        {
+            var data = new byte[16 * 1024];
+            random.NextBytes(data);
+            File.WriteAllBytes(Path.Combine(batch, $"archivo{i:D4}.bin"), data);
+        }
+
+        var resumeDirectory = Path.Combine(_directory, "reanudar");
+        var service = new CloneService(new DiskInventory(), _directory, resumeDirectory);
+
+        // Primer intento: se cancela en cuanto la copia de archivos ha empezado.
+        using var cancellation = new CancellationTokenSource();
+        var progress = new SyncProgress(p =>
+        {
+            if (p.CurrentItem?.Contains(@"\Lote\", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                cancellation.Cancel();
+            }
+        });
+        var (first, cancelled) = await Run(service, source, target, new CloneOptions(), progress, cancellation.Token);
+        Assert.True(cancelled.Outcome == CloneOutcome.Cancelled, cancelled.Message);
+        Assert.Single(first.FileSteps);
+        Assert.False(first.Resumes);
+        Assert.True(cancelled.CanResume, cancelled.Message);
+        Assert.Single(Directory.GetFiles(resumeDirectory));
+
+        // Segundo intento: el plan reanuda y el clon termina con todos los archivos.
+        var (second, finished) = await Run(service, source, target, new CloneOptions(), null, CancellationToken.None);
+        Assert.True(second.Resumes, string.Join(" ", second.Warnings));
+        Assert.True(finished.Outcome == CloneOutcome.Succeeded, finished.Message);
+        Assert.Contains("reanudado", finished.Message, StringComparison.Ordinal);
+        Assert.False(finished.CanResume);
+        Assert.Empty(Directory.GetFiles(resumeDirectory));
+
+        source.Detach();
+        target.Detach();
+        target.Attach();
+        var volume = target.Info().Partitions.Single(p => p.Volume?.Label == "ORIGEN").Volume!;
+        Assert.Equal(expected, File.ReadAllBytes(Path.Combine(volume.Path, "muestra.bin")));
+        var copied = Directory.GetFiles(Path.Combine(volume.Path, "Lote"));
+        Assert.Equal(1500, copied.Length);
+        var check = new Random(7);
+        for (var i = 0; i < 1500; i++)
+        {
+            var data = new byte[16 * 1024];
+            check.NextBytes(data);
+            Assert.Equal(data, File.ReadAllBytes(Path.Combine(volume.Path, "Lote", $"archivo{i:D4}.bin")));
+        }
+    }
+
+    [AdminFact]
     public async Task VhdIsConvertedToMbrAndBackToGpt()
     {
         var source = NewDisk("origen.vhd", 64, label: "ORIGEN");
@@ -364,9 +426,17 @@ public sealed class VhdCloneTests : IDisposable
     private Task<(ClonePlan Plan, CloneResult Result)> Clone(VirtualDisk source, VirtualDisk target, CloneMode mode = CloneMode.UsedBlocks) =>
         Clone(source, target, new CloneOptions { Mode = mode });
 
-    private async Task<(ClonePlan Plan, CloneResult Result)> Clone(VirtualDisk source, VirtualDisk target, CloneOptions options)
+    private Task<(ClonePlan Plan, CloneResult Result)> Clone(VirtualDisk source, VirtualDisk target, CloneOptions options) =>
+        Run(new CloneService(new DiskInventory(), _directory, Path.Combine(_directory, "reanudar")), source, target, options, null, CancellationToken.None);
+
+    private static async Task<(ClonePlan Plan, CloneResult Result)> Run(
+        CloneService service,
+        VirtualDisk source,
+        VirtualDisk target,
+        CloneOptions options,
+        IProgress<CloneProgress>? progress,
+        CancellationToken cancellation)
     {
-        var service = new CloneService(new DiskInventory(), _directory);
         var planned = service.CreatePlan(source.Number, target.Number, options with { VirtualTargetOnly = true });
         Assert.True(planned.Plan is not null, string.Join(" ", planned.Problems));
 
@@ -380,12 +450,18 @@ public sealed class VhdCloneTests : IDisposable
 
         try
         {
-            return (plan, await service.RunAsync(plan, null, CancellationToken.None));
+            return (plan, await service.RunAsync(plan, progress, cancellation));
         }
         finally
         {
             // El clonado en caliente usa instantáneas: hay que esperar antes de quitar los discos.
             VirtualDisk.NoteSnapshotUse();
         }
+    }
+
+    /// <summary>Progreso que se atiende en el mismo hilo, para poder cancelar en un momento preciso.</summary>
+    private sealed class SyncProgress(Action<CloneProgress> handler) : IProgress<CloneProgress>
+    {
+        public void Report(CloneProgress value) => handler(value);
     }
 }

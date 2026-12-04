@@ -19,11 +19,14 @@ public interface ICloneService
 public sealed class CloneService : ICloneService
 {
     private readonly IDiskInventory _inventory;
+    private readonly ResumeStore _resume;
 
-    public CloneService(IDiskInventory inventory, string? logDirectory = null)
+    /// <param name="resumeDirectory">Carpeta de los puntos de reanudación; por defecto, %LOCALAPPDATA%\ClonDisk\Reanudar.</param>
+    public CloneService(IDiskInventory inventory, string? logDirectory = null, string? resumeDirectory = null)
     {
         _inventory = inventory;
         LogDirectory = logDirectory ?? DefaultLogDirectory;
+        _resume = new ResumeStore(resumeDirectory ?? ResumeStore.DefaultDirectory);
     }
 
     /// <summary>Carpeta de los registros: %LOCALAPPDATA%\ClonDisk\Registros.</summary>
@@ -62,7 +65,45 @@ public sealed class CloneService : ICloneService
             HostDiskNumber = HostDisk.FindDiskNumber(AppContext.BaseDirectory, disks),
             SnapshotsAvailable = !Elevation.IsWinPE(),
         };
-        return ClonePlanner.Create(source, target, TryReadTable(source), environment, options);
+        var result = ClonePlanner.Create(source, target, TryReadTable(source), environment, options);
+        if (result.Plan is not { } plan)
+        {
+            return result;
+        }
+
+        // Un clonado anterior a medias en este destino: se reanuda si sigue ahí intacto.
+        var point = _resume.Load(plan.Target);
+        if (point is null)
+        {
+            return result;
+        }
+
+        plan = ReadTarget(target, read => ResumeCheck.Apply(plan, point, read));
+        return result with { Plan = plan, Warnings = plan.Warnings };
+    }
+
+    /// <summary>Abre el destino en solo lectura y comprueba que es el del plan antes de leerlo.</summary>
+    private static ClonePlan ReadTarget(DiskInfo target, Func<Func<long, int, byte[]>?, ClonePlan> use)
+    {
+        try
+        {
+            using var device = DiskDevice.OpenDisk(target.Number, writable: false);
+            if (DiskIdentity.From(target).FindMismatch(device.QueryFacts()) is not null)
+            {
+                return use(null);
+            }
+
+            return use((offset, length) =>
+            {
+                using var buffer = new AlignedBuffer(length);
+                device.Read(offset, buffer.Span);
+                return buffer.Span.ToArray();
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return use(null);
+        }
     }
 
     public Task<CloneResult> RunAsync(ClonePlan plan, IProgress<CloneProgress>? progress, CancellationToken cancellationToken)
@@ -94,7 +135,7 @@ public sealed class CloneService : ICloneService
             }
             else
             {
-                var executor = new CloneExecutor(new Win32DiskAccess(plan.Options.VirtualTargetOnly, _inventory), log);
+                var executor = new CloneExecutor(new Win32DiskAccess(plan.Options.VirtualTargetOnly, _inventory), log, resume: _resume);
                 result = executor.Execute(plan, progress, cancellationToken);
             }
         }
