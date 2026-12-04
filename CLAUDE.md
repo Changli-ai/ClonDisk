@@ -40,6 +40,11 @@ hardware real.
 **0.1.6 (01/12/2026, publicada):** «Arrancar desde este disco…» (CLI `own-boot`), arreglo de MBR con
 particiones lógicas e identificadores nuevos, y barra de progreso animada; «Arrancar desde este
 disco» sin probar aún en hardware real.
+**Pruebas en hardware real aplazadas (04/12/2026):** el usuario no puede hacerlas ahora y las hará
+más adelante: «Arrancar desde este disco» en el equipo del 01/12 (Windows en el disco 0, arranque en
+la EFI del disco 1), un clon con arranque propio que arranque sin «Reparar el arranque», y las
+anteriores (clon sin reparación, a un disco menor y convertido MBR↔GPT). Al retomar, pedirle el
+registro de la operación (`%LOCALAPPDATA%\ClonDisk\Registros`).
 
 **Estado anterior:** etapas 0, 1 y 2 completadas. **Etapa 3 en curso** (clonar el disco del
 sistema en caliente): instantáneas VSS, copia inteligente, planificador y ejecutor hechos. Pasan
