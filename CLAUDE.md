@@ -25,7 +25,7 @@ convertir a MBR solo se marca activa la partición del Windows en uso.
 **Publicado el 17/11/2026** (ver «Producto y distribución» → «Publicación»): repositorio público
 en GitHub con licencia GPL-3.0, Releases con el .zip y web en
 https://changli-ai.github.io/ClonDisk/, ya verificada en Google Search Console. **Versión actual:
-0.1.6** (publicada el 01/12/2026; la anterior, 0.1.5, el 29/11/2026). La 0.1.1 corrigió la verificación fallida «a partir del byte 0»,
+0.1.7** (publicada el 04/12/2026; la anterior, 0.1.6, el 01/12/2026). La 0.1.1 corrigió la verificación fallida «a partir del byte 0»,
 la 0.1.2 la de los bloques de C: (Windows montaba el clon mientras se verificaba) y la 0.1.3 añade
 el aviso destacado al terminar y «Reparar el arranque»; ver «Prueba real del 18/11/2026». Con la
 0.1.2 el clon se completó y verificó, pero no arrancó (0xc000000e) porque el usuario lo puso en
@@ -40,6 +40,9 @@ hardware real.
 **0.1.6 (01/12/2026, publicada):** «Arrancar desde este disco…» (CLI `own-boot`), arreglo de MBR con
 particiones lógicas e identificadores nuevos, y barra de progreso animada; «Arrancar desde este
 disco» sin probar aún en hardware real.
+**0.1.7 (04/12/2026, publicada):** reanudar un clonado cancelado (CLI `--restart` para empezar de
+cero), el asistente de clonado dentro de la ventana principal y el aviso de versiones nuevas (la
+única conexión a internet, desactivable); la reanudación, sin probar aún en un clonado real largo.
 **Pruebas en hardware real aplazadas (04/12/2026):** el usuario no puede hacerlas ahora y las hará
 más adelante: «Arrancar desde este disco» en el equipo del 01/12 (Windows en el disco 0, arranque en
 la EFI del disco 1), un clon con arranque propio que arranque sin «Reparar el arranque», y las
@@ -300,12 +303,22 @@ está hecho.
       `dotnet publish <proyecto> -c Release -r win-x64 --self-contained -p:PublishSingleFile=true
       -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
       -p:DebugType=none` (mismos tamaños que la 0.1.4); `LÉEME.txt` solo está en `publish/`.
-    - **v0.1.6** (01/12/2026, la última,
+    - **v0.1.6** (01/12/2026,
       https://github.com/Changli-ai/ClonDisk/releases/tag/v0.1.6): «Arrancar desde este disco…»,
       arreglo de MBR con particiones lógicas y barra de progreso animada. Commit `2bbfe6b`; los `.exe`
       llevan `0.1.6+2bbfe6b…`. SHA-256 de `ClonDisk-0.1.6-win-x64.zip` (y de su copia
       `ClonDisk-win-x64.zip`): `5B1CFED63839C299AF0AA5184290D6E4C16F36344AD05DD2E3504903EE401399`.
       Comprobado: la descarga directa baja este .zip y la web publicada muestra la 0.1.6.
+    - **v0.1.7** (04/12/2026, la última,
+      https://github.com/Changli-ai/ClonDisk/releases/tag/v0.1.7): reanudar un clonado cancelado,
+      asistente dentro de la ventana principal y aviso de versiones nuevas. Commit `97701a2`; los
+      `.exe` llevan `0.1.7+97701a2…`. SHA-256 de `ClonDisk-0.1.7-win-x64.zip` (y de su copia
+      `ClonDisk-win-x64.zip`): `A299E6B9DA7666302DA6F6323A9C9629F9F0FA9A7D16D9248BBE9C4C614545FC`.
+      Comprobado: la descarga directa y la de la etiqueta (`releases/download/v0.1.7/…`, la que usa
+      el aviso) bajan este .zip, `releases/latest` redirige a `v0.1.7` y la web muestra la 0.1.7. En
+      la web, la FAQ ya dice que la única conexión es el aviso de versiones, y la tarjeta «Registro
+      detallado» pasó a «Continúa donde se quedó» (la rejilla de características debe tener un
+      múltiplo de 4 casillas: la destacada ocupa 4).
   - **Web** en GitHub Pages desde `docs/` (rama `main`): https://changli-ai.github.io/ClonDisk/.
     Una sola página en español (`index.html`, CSS propio, modo oscuro, adaptable al móvil) pensada
     para búsquedas como «clonar discos», «clonar disco duro a SSD» y «migrar Windows a SSD»: datos
@@ -768,7 +781,7 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
     administrador las 31 de integración (04/12/2026; la de reanudar, tras el arreglo anterior).
     También se hizo determinista `CloneExecutorTests.ReadErrorStopsTheCloneAndLeavesNoValidTable`, que
     fallaba de vez en cuando si el lector fallaba antes de que el escritor hubiera escrito nada.
-- **Aviso de versiones nuevas (04/12/2026, sin publicar).** Pedido por el usuario antes de subir la
+- **Aviso de versiones nuevas (04/12/2026, publicado en la 0.1.7).** Pedido por el usuario antes de subir la
   reanudación: al iniciar, una ventana pequeña si hay versión nueva, y un icono visible.
   - Motor (`Cloner.Core/Updates/UpdateCheck.cs`): `GitHubUpdateChecker` hace un `HEAD` anónimo a
     `https://github.com/Changli-ai/ClonDisk/releases/latest` **sin seguir la redirección** y lee la
@@ -788,9 +801,8 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
     defecto sí).
   - Pruebas: 22 unitarias (`UpdateCheckTests`, con un `HttpMessageHandler` falso: 262 en total);
     dibujado a PNG con una versión 0.1.7 falsa. Comprobado con curl que GitHub responde 302 con la
-    etiqueta. **Al publicar la 0.1.7:** cambiar la FAQ de la web («no se conecta a internet») y el
-    sello «Sin telemetría» si hace falta, y comprobar que la 0.1.6 no avisa (no tiene esta función) y
-    que la 0.1.7 se ve al día.
+    etiqueta. La 0.1.6 no tiene esta función: el primer aviso real lo verá quien tenga la 0.1.7 cuando
+    se publique la siguiente. Sin probar aún en una ejecución real de la app (solo dibujada a PNG).
 - `IDiskAccess`/`IBlockDevice` se sustituyen en las pruebas por discos en memoria
   (`MemoryDisk`) o archivos (`DiskDevice.OpenFile`), que recorren la misma E/S sin caché.
 - `Devices/DiskDevice` usa CsWin32 solo para funciones y constantes; las estructuras de los
@@ -867,7 +879,7 @@ el `MainViewModel`; se ve al menos 1,5 s y después abre `MainWindow` con los da
 - **Imagen a archivo (VHDX).** No está en el alcance; valorar si se añade como alternativa al
   clon disco a disco para copias de seguridad.
 - Pendiente: herramienta del instalador y certificado de firma de código (etapa 10).
-- **Reanudar un clonado (pedido el 17/11/2026, hecho el 04/12/2026, sin publicar):** ver
+- **Reanudar un clonado (pedido el 17/11/2026, publicado en la 0.1.7 el 04/12/2026):** ver
   «Reanudar un clonado» en «Arquitectura». Pasan sus pruebas con VHD; falta probarlo con un
   clonado real largo (por ejemplo, el disco del sistema a un HDD
   menor por USB, cancelando y repitiendo).
