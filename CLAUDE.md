@@ -15,7 +15,7 @@ aceptada; sus pruebas de arranque (etapas 3 y 4) siguen pendientes.
 
 **Etapa 6 en curso** (clonar una partición, RF-15; empezada el 05/12/2026, con lo que la 5 queda
 aceptada; sus pruebas de arranque siguen pendientes): motor, CLI (`plan-part`/`clone-part`) e
-interfaz (sección «Partición») hechos. Pasan 278 pruebas unitarias y las 3 de integración nuevas
+interfaz (sección «Partición») hechos y **publicados en la 0.1.8 (06/12/2026)**. Pasan 278 pruebas unitarias y las 3 de integración nuevas
 (`PartitionCloneTests`) como administrador: copiar una partición al espacio libre de otro VHD sin
 tocar su otra partición, sustituir una partición de datos y ampliar la copia, y copiar archivo a
 archivo a un hueco menor. Ver «Copia de una partición» en «Arquitectura». Sin probar: en un disco
@@ -34,7 +34,7 @@ convertir a MBR solo se marca activa la partición del Windows en uso.
 **Publicado el 17/11/2026** (ver «Producto y distribución» → «Publicación»): repositorio público
 en GitHub con licencia GPL-3.0, Releases con el .zip y web en
 https://changli-ai.github.io/ClonDisk/, ya verificada en Google Search Console. **Versión actual:
-0.1.7** (publicada el 04/12/2026; la anterior, 0.1.6, el 01/12/2026). La 0.1.1 corrigió la verificación fallida «a partir del byte 0»,
+0.1.8** (publicada el 06/12/2026; la anterior, 0.1.7, el 04/12/2026). La 0.1.1 corrigió la verificación fallida «a partir del byte 0»,
 la 0.1.2 la de los bloques de C: (Windows montaba el clon mientras se verificaba) y la 0.1.3 añade
 el aviso destacado al terminar y «Reparar el arranque»; ver «Prueba real del 18/11/2026». Con la
 0.1.2 el clon se completó y verificó, pero no arrancó (0xc000000e) porque el usuario lo puso en
@@ -52,6 +52,8 @@ disco» sin probar aún en hardware real.
 **0.1.7 (04/12/2026, publicada):** reanudar un clonado cancelado (CLI `--restart` para empezar de
 cero), el asistente de clonado dentro de la ventana principal y el aviso de versiones nuevas (la
 única conexión a internet, desactivable); la reanudación, sin probar aún en un clonado real largo.
+**0.1.8 (06/12/2026, publicada):** clonar una sola partición (sección «Partición», CLI
+`plan-part`/`clone-part`); sin probar aún con discos reales.
 **Pruebas en hardware real aplazadas (04/12/2026):** el usuario no puede hacerlas ahora y las hará
 más adelante: «Arrancar desde este disco» en el equipo del 01/12 (Windows en el disco 0, arranque en
 la EFI del disco 1), un clon con arranque propio que arranque sin «Reparar el arranque», y las
@@ -318,7 +320,7 @@ está hecho.
       llevan `0.1.6+2bbfe6b…`. SHA-256 de `ClonDisk-0.1.6-win-x64.zip` (y de su copia
       `ClonDisk-win-x64.zip`): `5B1CFED63839C299AF0AA5184290D6E4C16F36344AD05DD2E3504903EE401399`.
       Comprobado: la descarga directa baja este .zip y la web publicada muestra la 0.1.6.
-    - **v0.1.7** (04/12/2026, la última,
+    - **v0.1.7** (04/12/2026,
       https://github.com/Changli-ai/ClonDisk/releases/tag/v0.1.7): reanudar un clonado cancelado,
       asistente dentro de la ventana principal y aviso de versiones nuevas. Commit `97701a2`; los
       `.exe` llevan `0.1.7+97701a2…`. SHA-256 de `ClonDisk-0.1.7-win-x64.zip` (y de su copia
@@ -328,6 +330,15 @@ está hecho.
       la web, la FAQ ya dice que la única conexión es el aviso de versiones, y la tarjeta «Registro
       detallado» pasó a «Continúa donde se quedó» (la rejilla de características debe tener un
       múltiplo de 4 casillas: la destacada ocupa 4).
+    - **v0.1.8** (06/12/2026, la última,
+      https://github.com/Changli-ai/ClonDisk/releases/tag/v0.1.8): clonar una sola partición. Commit
+      `46e65d3`; los `.exe` llevan `0.1.8+46e65d3…`. SHA-256 de `ClonDisk-0.1.8-win-x64.zip` (y de su
+      copia `ClonDisk-win-x64.zip`): `05BC57F65A9C6BC4C1EB43B8B8D109371D38391540EB83509F46A2E329F809F5`.
+      Comprobado: la descarga directa y la de la etiqueta bajan este .zip, `releases/latest` redirige
+      a `v0.1.8` y la web muestra la 0.1.8. En la web, la tarjeta de usos «Clonar discos de datos»
+      pasó a «Clonar discos y particiones» (la rejilla de usos sigue con 6) y hay una pregunta nueva
+      «¿Puedo clonar una sola partición?» (también en `FAQPage`). Quien tenga la 0.1.7 debería ver
+      el aviso de versión nueva al abrir ClonDisk: es el primer aviso real (sin comprobar aún).
   - **Web** en GitHub Pages desde `docs/` (rama `main`): https://changli-ai.github.io/ClonDisk/.
     Una sola página en español (`index.html`, CSS propio, modo oscuro, adaptable al móvil) pensada
     para búsquedas como «clonar discos», «clonar disco duro a SSD» y «migrar Windows a SSD»: datos
