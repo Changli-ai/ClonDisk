@@ -187,5 +187,7 @@ public sealed class OwnBootTests : IDisposable
         public void WaitBeforeRemovingVolumes(Action<int>? secondsLeft = null) => inner.WaitBeforeRemovingVolumes(secondsLeft);
 
         public void RemoveDriveLetters(IEnumerable<string> volumePaths) => inner.RemoveDriveLetters(volumePaths);
+
+        public char EnsureDriveLetter(string volumePath) => inner.EnsureDriveLetter(volumePath);
     }
 }

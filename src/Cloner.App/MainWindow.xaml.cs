@@ -64,12 +64,12 @@ public partial class MainWindow : Window, ICloneDialogs
 
     private MainViewModel ViewModel => (MainViewModel)DataContext;
 
-    public bool ConfirmCancel() => MessageDialog.Confirm(
+    public bool ConfirmCancel(string title, string consequence) => MessageDialog.Confirm(
         this,
-        "Cancelar el clonado",
-        "Si cancelas, el disco de destino quedará incompleto y sin tabla de particiones.",
-        "Cancelar el clonado",
-        "Seguir clonando",
+        title,
+        consequence,
+        title,
+        "Seguir copiando",
         MessageKind.Warning,
         dangerous: true);
 

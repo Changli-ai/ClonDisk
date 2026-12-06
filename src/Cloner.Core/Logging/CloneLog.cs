@@ -131,4 +131,21 @@ internal static partial class CloneLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "No se pudo revalidar el plan.")]
     public static partial void RevalidationError(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Copia de una partición: {Mode}. Verificación: {Verify}. Origen: {Source}. Destino: {Target}.")]
+    public static partial void PartitionPlanStarted(ILogger logger, string mode, string verify, string source, string target);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Tabla del destino: {Action} (bytes {Offset}–{End}).")]
+    public static partial void PartitionEntryWritten(ILogger logger, string action, long offset, long end);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Escrito el principio de la copia ({Bytes} bytes), con su sector de arranque.")]
+    public static partial void PartitionHeadWritten(ILogger logger, int bytes);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "La copia tiene la letra {Letter}:.")]
+    public static partial void DriveLetterAssigned(ILogger logger, char letter);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No se pudo dar una letra de unidad a la copia: {Reason}")]
+    public static partial void DriveLetterFailed(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Se ha deshecho lo escrito en el destino: {What}.")]
+    public static partial void PartitionUndone(ILogger logger, string what);
 }

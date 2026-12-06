@@ -13,6 +13,9 @@ public static class CloneText
     /// <summary>Palabra que se pide escribir en la CLI antes de reparar el arranque de un disco.</summary>
     public const string RepairConfirmationWord = "REPARAR";
 
+    /// <summary>Palabra que hay que escribir para copiar una partición en espacio libre (no se borra nada).</summary>
+    public const string CopyConfirmationWord = "COPIAR";
+
     /// <summary>Palabra que se pide escribir en la CLI antes de pasar el arranque al disco de Windows.</summary>
     public const string BootTransferConfirmationWord = "ARRANQUE";
 

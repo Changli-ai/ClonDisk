@@ -54,6 +54,31 @@ internal sealed class VirtualDisk : IDisposable
         }
     }
 
+    /// <summary>
+    /// Crea y monta un VHD GPT con una sola partición NTFS de <paramref name="partitionMiB"/> al
+    /// principio y el resto del disco sin particionar.
+    /// </summary>
+    public static VirtualDisk CreateWithFreeSpace(string path, int sizeMiB, int partitionMiB, string label)
+    {
+        var script = new StringBuilder()
+            .AppendLine(CultureInfo.InvariantCulture, $"create vdisk file=\"{path}\" maximum={sizeMiB} type=fixed")
+            .AppendLine(CultureInfo.InvariantCulture, $"select vdisk file=\"{path}\"")
+            .AppendLine("attach vdisk")
+            .AppendLine("convert gpt")
+            .AppendLine(CultureInfo.InvariantCulture, $"create partition primary size={partitionMiB}")
+            .AppendLine(CultureInfo.InvariantCulture, $"format fs=ntfs quick label={label}");
+        try
+        {
+            RunDiskPart(script.ToString());
+            return new VirtualDisk(path, FindByLocation(path));
+        }
+        catch
+        {
+            TryDetach(path);
+            throw;
+        }
+    }
+
     /// <summary>Crea y monta un VHD GPT como el de un Windows: partición EFI (FAT32) y otra NTFS de datos.</summary>
     public static VirtualDisk CreateWithEfi(string path, int sizeMiB)
     {

@@ -70,4 +70,11 @@ internal interface ITargetFinisher
     /// prepara, para que el Explorador no los abra ni ofrezca formatearlos. No falla si no puede.
     /// </summary>
     void RemoveDriveLetters(IEnumerable<string> volumePaths);
+
+    /// <summary>
+    /// Letra de unidad del volumen: la que ya tenga o, si no tiene, una libre que se le asigna y se
+    /// queda (para la copia nueva de una partición de datos, RF-15).
+    /// </summary>
+    /// <exception cref="CloneException">No se le pudo dar ninguna.</exception>
+    char EnsureDriveLetter(string volumePath);
 }

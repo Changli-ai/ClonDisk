@@ -190,6 +190,8 @@ internal sealed class TargetFinisher(IDiskInventory inventory) : ITargetFinisher
         }
     }
 
+    public char EnsureDriveLetter(string volumePath) => MountWithLetter(volumePath).Letter;
+
     /// <summary>Letras y carpetas donde está montado un volumen.</summary>
     private static unsafe List<string> MountPoints(string volumePath)
     {

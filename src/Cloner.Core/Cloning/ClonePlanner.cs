@@ -245,7 +245,7 @@ internal static class ClonePlanner
     }
 
     // RS-02: el destino no puede ser el origen, el disco del sistema ni el de la aplicación.
-    private static void CheckTarget(DiskInfo source, DiskInfo target, CloneEnvironment environment, CloneOptions options, List<string> problems)
+    internal static void CheckTarget(DiskInfo source, DiskInfo target, CloneEnvironment environment, CloneOptions options, List<string> problems)
     {
         if (source.Number == target.Number)
         {
@@ -704,7 +704,7 @@ internal static class ClonePlanner
         }
     }
 
-    private static string VolumeName(PartitionInfo partition) => partition.DriveLetter is { } letter
+    internal static string VolumeName(PartitionInfo partition) => partition.DriveLetter is { } letter
         ? $"{letter}:"
         : partition.Volume?.Label ?? InventoryText.Kind(partition.Kind);
 

@@ -60,8 +60,10 @@ public sealed record DiskChoice(int Number, string Title, string Details)
 /// <summary>Diálogos que el asistente pide a la ventana.</summary>
 public interface ICloneDialogs
 {
-    /// <summary>Pregunta si cancelar el clonado en curso.</summary>
-    bool ConfirmCancel();
+    /// <summary>Pregunta si cancelar la copia en curso.</summary>
+    /// <param name="title">Título y botón del diálogo («Cancelar el clonado»).</param>
+    /// <param name="consequence">Qué queda en el destino si se cancela.</param>
+    bool ConfirmCancel(string title, string consequence);
 
     /// <summary>Pide dónde guardar una copia del registro; nulo si el usuario desiste.</summary>
     string? ChooseLogDestination(string suggestedName);
@@ -70,22 +72,17 @@ public interface ICloneDialogs
 }
 
 /// <summary>Asistente de clonado: elegir discos, revisar el plan, copiar y ver el resultado.</summary>
-public sealed partial class CloneViewModel : ObservableObject
+public sealed partial class CloneViewModel : WizardViewModel
 {
-    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("es-ES");
-
     private readonly ICloneService _service;
-    private readonly ICloneDialogs _dialogs;
-    private CancellationTokenSource? _cancellation;
 
     /// <param name="hostDiskNumber">Disco de la aplicación; si es nulo, se averigua.</param>
     public CloneViewModel(ICloneService service, IReadOnlyList<DiskInfo> disks, int? preferredSource, ICloneDialogs dialogs, int? preferredTarget = null, int? hostDiskNumber = null)
+        : base(dialogs)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(disks);
-        ArgumentNullException.ThrowIfNull(dialogs);
         _service = service;
-        _dialogs = dialogs;
 
         var host = hostDiskNumber ?? DiskProtection.HostDiskNumber(disks);
         Disks = disks.Select(d => DiskChoice.From(d, host)).ToList();
@@ -214,23 +211,6 @@ public sealed partial class CloneViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSelecting), nameof(IsReviewing), nameof(IsRunning), nameof(IsFinished), nameof(StepNumber))]
-    public partial CloneStage Stage { get; set; }
-
-    /// <summary>Paso del indicador: el 1 (discos) se eligió antes de abrir el asistente.</summary>
-    public int StepNumber => Stage switch
-    {
-        CloneStage.Select => 2,
-        CloneStage.Review => 3,
-        _ => 4,
-    };
-
-    public bool IsSelecting => Stage == CloneStage.Select;
-    public bool IsReviewing => Stage == CloneStage.Review;
-    public bool IsRunning => Stage == CloneStage.Running;
-    public bool IsFinished => Stage == CloneStage.Finished;
-
-    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ReviewCommand), nameof(ToggleResumeCommand))]
     public partial bool IsPlanning { get; set; }
 
@@ -256,62 +236,6 @@ public sealed partial class CloneViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand))]
     public partial bool ConfirmErase { get; set; }
-
-    // --- Progreso (RF-30) ---
-
-    public string RunTitle { get; private set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string PhaseText { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial double Percent { get; set; }
-
-    [ObservableProperty]
-    public partial string PercentText { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string SpeedText { get; set; } = "—";
-
-    [ObservableProperty]
-    public partial string RemainingText { get; set; } = "—";
-
-    [ObservableProperty]
-    public partial string CurrentItem { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string BytesText { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
-    public partial bool IsCancelling { get; set; }
-
-    // --- Resultado ---
-
-    [ObservableProperty]
-    public partial ResultTone Tone { get; set; }
-
-    [ObservableProperty]
-    public partial string ResultTitle { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string ResultMessage { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial IReadOnlyList<PropertyRow> ResultDetails { get; set; } = [];
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ExportLogCommand))]
-    public partial string? LogPath { get; set; }
-
-    /// <summary>El clon se dejó sin conexión: se muestra cómo usarlo sin estropear su arranque.</summary>
-    [ObservableProperty]
-    public partial bool ShowOfflineNotice { get; set; }
-
-    public string OfflineNoticeTitle { get; } = CloneText.OfflineNoticeTitle;
-
-    public IReadOnlyList<string> OfflineNoticeSteps { get; } =
-        CloneText.OfflineNoticeSteps.Select((step, i) => $"{i + 1}. {step}").ToList();
 
     private bool CanReview => Source is not null && Target is not null && !IsPlanning;
 
@@ -401,89 +325,25 @@ public sealed partial class CloneViewModel : ObservableObject
     private bool CanStart => ConfirmErase && Plan is not null;
 
     [RelayCommand(CanExecute = nameof(CanStart))]
-    private async Task StartAsync()
+    private Task StartAsync()
     {
         var plan = Plan!;
-        using var cancellation = new CancellationTokenSource();
-        _cancellation = cancellation;
-        IsCancelling = false;
-        RunTitle = $"Clonando el disco {plan.Source.Number} en el disco {plan.Target.Number}";
-        OnPropertyChanged(nameof(RunTitle));
-        ApplyProgress(new CloneProgress { Phase = ClonePhase.Preparing, BytesTotal = 1, CurrentItem = "Comprobando los discos" });
-        Stage = CloneStage.Running;
-
-        try
-        {
-            var progress = new Progress<CloneProgress>(ApplyProgress);
-            var result = await _service.RunAsync(plan, progress, cancellation.Token);
-            ShowResult(result);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DiskInventoryException)
-        {
-            // El servicio informa de los fallos en el resultado; esto cubre lo que ocurra antes, como crear el registro.
-            ShowResult(new CloneResult { Outcome = CloneOutcome.Failed, Message = $"No se pudo iniciar el clonado: {ex.Message}" });
-        }
-        finally
-        {
-            _cancellation = null;
-            Stage = CloneStage.Finished;
-        }
+        return RunAsync($"Clonando el disco {plan.Source.Number} en el disco {plan.Target.Number}", (progress, cancellation) => _service.RunAsync(plan, progress, cancellation));
     }
 
-    private bool CanCancel => !IsCancelling;
+    protected override string SuccessTitle(CloneResult result) =>
+        result.Verified ? "Clonado completado y verificado" : "Clonado completado";
 
-    [RelayCommand(CanExecute = nameof(CanCancel))]
-    private void Cancel()
+    protected override void AddResultDetails(List<PropertyRow> details, CloneResult result)
     {
-        if (_cancellation is null || IsCancelling || !_dialogs.ConfirmCancel())
+        if (result.BootRebuilt)
         {
-            return;
+            details.Add(new PropertyRow("Arranque del clon", "Rehecho con bcdboot"));
         }
 
-        IsCancelling = true;
-        PhaseText = "Cancelando…";
-        CurrentItem = "Deteniendo la copia";
-        _cancellation.Cancel();
-    }
-
-    /// <summary>Pide a la ventana principal que cierre el asistente y vuelva a la sección elegida.</summary>
-    public event EventHandler? CloseRequested;
-
-    /// <summary>Salir del asistente. Mientras se copia equivale a pedir la cancelación.</summary>
-    [RelayCommand]
-    private void Close()
-    {
-        if (IsRunning)
+        if (result.CanResume)
         {
-            if (!IsCancelling)
-            {
-                Cancel();
-            }
-
-            return;
-        }
-
-        CloseRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    private bool CanExportLog => LogPath is not null;
-
-    [RelayCommand(CanExecute = nameof(CanExportLog))]
-    private void ExportLog()
-    {
-        var destination = _dialogs.ChooseLogDestination(Path.GetFileName(LogPath!));
-        if (destination is null)
-        {
-            return;
-        }
-
-        try
-        {
-            File.Copy(LogPath!, destination, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _dialogs.ShowError($"No se pudo guardar el registro: {ex.Message}");
+            details.Add(new PropertyRow("Se puede reanudar", "Sí: vuelve a clonar el mismo origen en este destino"));
         }
     }
 
@@ -517,65 +377,5 @@ public sealed partial class CloneViewModel : ObservableObject
         }
 
         StartCommand.NotifyCanExecuteChanged();
-    }
-
-    private void ApplyProgress(CloneProgress progress)
-    {
-        if (!IsCancelling)
-        {
-            PhaseText = CloneText.Phase(progress.Phase);
-        }
-
-        Percent = progress.Fraction * 100;
-        PercentText = CloneText.Percent(progress.Fraction);
-        SpeedText = CloneText.Speed(progress.BytesPerSecond);
-        RemainingText = CloneText.Duration(progress.Remaining);
-        CurrentItem = progress.CurrentItem ?? string.Empty;
-        BytesText = progress.BytesTotal > 1
-            ? $"{ByteSize.Format(progress.BytesDone, Culture)} de {ByteSize.Format(progress.BytesTotal, Culture)}"
-            : "—";
-    }
-
-    private void ShowResult(CloneResult result)
-    {
-        Tone = result.Outcome switch
-        {
-            CloneOutcome.Succeeded => ResultTone.Success,
-            CloneOutcome.Cancelled => ResultTone.Neutral,
-            _ => ResultTone.Error,
-        };
-        ResultTitle = result.Outcome == CloneOutcome.Succeeded
-            ? result.Verified ? "Clonado completado y verificado" : "Clonado completado"
-            : CloneText.Outcome(result.Outcome);
-        ResultMessage = result.Message;
-
-        var details = new List<PropertyRow>
-        {
-            new("Duración", CloneText.Duration(result.Elapsed)),
-            new("Datos copiados", ByteSize.Format(result.BytesWritten, Culture)),
-        };
-        if (result.BootRebuilt)
-        {
-            details.Add(new PropertyRow("Arranque del clon", "Rehecho con bcdboot"));
-        }
-
-        if (result.CanResume)
-        {
-            details.Add(new PropertyRow("Se puede reanudar", "Sí: vuelve a clonar el mismo origen en este destino"));
-        }
-
-        if (result.DataHash is not null)
-        {
-            details.Add(new PropertyRow("Huella de lo copiado", result.DataHash));
-        }
-
-        if (result.LogPath is not null)
-        {
-            details.Add(new PropertyRow("Registro", result.LogPath));
-        }
-
-        ResultDetails = details;
-        LogPath = result.LogPath;
-        ShowOfflineNotice = result.TargetLeftOffline;
     }
 }

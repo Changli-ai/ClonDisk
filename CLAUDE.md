@@ -13,7 +13,16 @@ reparación del arranque de un clon de Windows con identificadores nuevos, que q
 prueba manual del usuario. El 15/11/2026 el usuario empezó la etapa 5, con lo que la 4 queda
 aceptada; sus pruebas de arranque (etapas 3 y 4) siguen pendientes.
 
-**Etapa 5 en curso** (destino más pequeño, RF-14, y conversión MBR↔GPT, RF-17): implementada en
+**Etapa 6 en curso** (clonar una partición, RF-15; empezada el 05/12/2026, con lo que la 5 queda
+aceptada; sus pruebas de arranque siguen pendientes): motor, CLI (`plan-part`/`clone-part`) e
+interfaz (sección «Partición») hechos. Pasan 278 pruebas unitarias y las 3 de integración nuevas
+(`PartitionCloneTests`) como administrador: copiar una partición al espacio libre de otro VHD sin
+tocar su otra partición, sustituir una partición de datos y ampliar la copia, y copiar archivo a
+archivo a un hueco menor. Ver «Copia de una partición» en «Arquitectura». Sin probar: en un disco
+real (por ejemplo, una partición de datos a una unidad USB) y la interfaz en una ejecución real
+(solo dibujada a PNG con discos falsos).
+
+**Etapa 5 (aceptada)** (destino más pequeño, RF-14, y conversión MBR↔GPT, RF-17): implementada en
 el motor, la CLI (`--gpt`/`--mbr`) y la interfaz. Pasan 190 pruebas unitarias y las de
 integración como administrador (incluidas reducir un VHD de 128 a 64 MB con flujos alternativos y
 enlaces duros, y convertir un VHD de GPT a MBR y de vuelta a GPT). El 17/11/2026 se probó en real
@@ -803,6 +812,46 @@ Clonado (`Cloner.Core/Cloning`, etapa 2):
     dibujado a PNG con una versión 0.1.7 falsa. Comprobado con curl que GitHub responde 302 con la
     etiqueta. La 0.1.6 no tiene esta función: el primer aviso real lo verá quien tenga la 0.1.7 cuando
     se publique la siguiente. Sin probar aún en una ejecución real de la app (solo dibujada a PNG).
+- **Copia de una partición (etapa 6, RF-15, 05/12/2026).** Una partición de un disco a otro disco
+  (nunca al mismo): a un **espacio libre**, donde se crea una partición nueva, o **en lugar de una
+  partición de datos** (BasicData) de otro disco, que conserva su posición, tamaño y GUID.
+  - `FreeSpace` (`Cloning/FreeSpace.cs`): huecos sin particionar alineados a 1 MiB, de al menos
+    16 MiB (`Find`), y por qué un disco no admite particiones nuevas (`WhyNoNewPartition`: sin
+    inicializar, MBR con 4 primarias, GPT llena). La CLI `list` los muestra.
+  - `PartitionEntries` (`PartitionTables`): añade, cambia el tipo o quita una entrada de la tabla
+    copiada del destino (GPT: rehace CRC, cabecera y copia de respaldo; MBR: CHS FE/FF, hasta 2 TB).
+  - `PartitionClonePlanner` (`PartitionClonePlan`, `PartitionCloneRequest`, `PartitionCloneOptions`):
+    las reglas de destino de `ClonePlanner.CheckTarget` (RS-02/RS-06), mismo tamaño de sector, tabla
+    del destino legible y sin defectos. Origen: no la extendida, la MSR ni dinámicas; la de Windows
+    en uso, desde una instantánea. Tamaño: en espacio libre, el del origen (o todo el hueco con
+    `FillFreeSpace`); al sustituir, el de la partición. Si el sitio es mayor y es NTFS de datos, se
+    amplía al terminar; si es menor, solo NTFS de datos, copia inteligente y con instantánea (o
+    origen de solo lectura), copiando archivo a archivo, si caben los datos + 10 %. El tipo de la
+    entrada sale del origen (entre MBR y GPT, con `StyleConversion.TypeFor`).
+  - `PartitionCloneExecutor`, por bloques: bloquea y desmonta la partición sustituida (las demás
+    del destino siguen montadas y **el disco no se pone sin conexión**), borra el primer MiB del
+    sitio, copia (sin el primer MiB), escribe ese primer MiB con los sectores ocultos corregidos
+    (`BootSector`), verifica y escribe la entrada de la tabla **al final** (RS-05); antes de escribir
+    comprueba que la tabla del destino es byte a byte la del plan. Luego espera el volumen, amplía y
+    da letra (`ITargetFinisher.EnsureDriveLetter`). Archivo a archivo: entrada provisional «sin
+    letra», formatea «ClonDisk incompleto», copia con `FileTreeCopier`, pone la etiqueta del origen
+    y escribe la entrada definitiva. Si se cancela o falla: el espacio libre vuelve a quedar libre
+    (se quita la entrada) o la partición sustituida queda vacía (sin formato) o, si ya se había
+    formateado, a medias con la etiqueta «ClonDisk incompleto». No admite reanudar.
+  - `CloneService` implementa `IPartitionCloneService` (`CreatePartitionPlan`, `RunAsync`, revalida con
+    `PlanValidation.FindChange`); registro «particion-…». Textos: `PartitionCloneText`.
+  - CLI: `plan-part <disco>:<n> <destino>[:<m>]` y `clone-part` (`--at <MiB>` elige el hueco,
+    `--fill`, `--sector`, `--no-verify`, `--virtual-only`); pide COPIAR (espacio libre) o BORRAR
+    (sustituir).
+  - Interfaz: sección «Partición» (`PartitionPanelViewModel`): tarjeta de origen con las particiones
+    de cada disco y de destino con los huecos y particiones de datos de los demás discos (los
+    discos con candado, desactivados con el motivo). «Siguiente» abre `PartitionCloneViewModel` +
+    `PartitionCloneView` (opciones, revisión, progreso, resultado). Lo común a los dos asistentes
+    está en `WizardViewModel` (fases, progreso, cancelación con texto propio, resultado, registro);
+    `MainViewModel.ActiveWizard` es un `WizardViewModel`.
+  - Pruebas: 16 unitarias (`Cloner.Core.Tests/Cloning/PartitionCloneTests`) y 3 de integración
+    (`Cloner.IntegrationTests/PartitionCloneTests`, VHD de origen montado en solo lectura;
+    `VirtualDisk.CreateWithFreeSpace`).
 - `IDiskAccess`/`IBlockDevice` se sustituyen en las pruebas por discos en memoria
   (`MemoryDisk`) o archivos (`DiskDevice.OpenFile`), que recorren la misma E/S sin caché.
 - `Devices/DiskDevice` usa CsWin32 solo para funciones y constantes; las estructuras de los
@@ -829,8 +878,9 @@ sección también lo cierra, y mientras clona la barra lateral se atenúa y no r
 `ICloneDialogs`. El asistente tiene cuatro fases: opciones (modo
 de copia, uso del espacio sobrante e identificadores nuevos), revisión del plan con lo que se
 borrará y la distribución en el destino, progreso con cancelación y resultado con exportación
-del registro. Partición, Migrar a Windows 11, Disco de emergencia y Clonación por red muestran
-su pantalla desactivada con «Próximamente». «Discos del equipo» es la vista de inspección de
+del registro. «Partición» tiene su propia pantalla y asistente (ver «Copia de una partición»).
+Migrar a Windows 11, Disco de emergencia y Clonación por red muestran su pantalla desactivada con
+«Próximamente». «Discos del equipo» es la vista de inspección de
 la etapa 1. Los iconos son glifos de Segoe MDL2 Assets. Ojo: un `ContentPresenter` con
 `Content` explícito toma ese contenido como su propio `DataContext`; para tarjetas con
 plantilla se usa `ContentControl`.
@@ -899,6 +949,10 @@ dotnet run --project src/Cloner.Cli -- clone 1 2 --virtual-only   # clona; pide 
                                              # --extend | --proportional; --align | --no-align; --new-ids; --gpt | --mbr
                                              # --restart: empieza de cero aunque haya un clonado a medias
                                              # sin consola: cmd /c "echo BORRAR| clondisk-cli clone …"
+dotnet run --project src/Cloner.Cli -- plan-part 1:2 3            # copiar la partición 2 del disco 1 al
+dotnet run --project src/Cloner.Cli -- clone-part 1:2 3 --virtual-only   # espacio libre del disco 3
+                                             # 3:1 en vez de 3: sustituye la partición 1 del disco 3
+                                             # --at <MiB>: hueco que empieza ahí; --fill: todo el hueco
 dotnet run --project src/Cloner.App          # interfaz; pide elevación (UAC)
 ```
 

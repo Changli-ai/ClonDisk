@@ -28,7 +28,7 @@ public sealed record NavItem(AppSection Section, string Title, string Glyph, int
     [
         new(AppSection.DiskCopy, "Disco", "", GroupTitle: "CLONAR"),
         new(AppSection.SystemCopy, "Sistema", ""),
-        new(AppSection.PartitionCopy, "Partición", "", ComingInStage: 6),
+        new(AppSection.PartitionCopy, "Partición", ""),
         new(AppSection.Windows11, "Migrar a Windows 11", "", ComingInStage: 11, GroupTitle: "HERRAMIENTAS"),
         new(AppSection.EmergencyDisk, "Disco de emergencia", "", ComingInStage: 8),
         new(AppSection.NetworkClone, "Clonación por red", "", ComingInStage: 12),

@@ -437,6 +437,15 @@ internal sealed class FakeFinisher : ITargetFinisher
 
     public void RemoveDriveLetters(IEnumerable<string> volumePaths) => LettersRemoved.AddRange(volumePaths);
 
+    /// <summary>Volúmenes a los que se pidió una letra de unidad.</summary>
+    public List<string> LettersAssigned { get; } = [];
+
+    public char EnsureDriveLetter(string volumePath)
+    {
+        LettersAssigned.Add(volumePath);
+        return 'Q';
+    }
+
     public List<(string Volume, string Label)> Formatted { get; } = [];
     public List<(string Volume, string Label)> Labels { get; } = [];
     public List<(string Source, string Target)> FileCopies { get; } = [];

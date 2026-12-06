@@ -248,7 +248,7 @@ internal static class CloneCommand
     }
 
     /// <summary>Progreso en una sola línea que se reescribe.</summary>
-    private sealed class ConsoleProgress : IProgress<CloneProgress>
+    internal sealed class ConsoleProgress : IProgress<CloneProgress>
     {
         private readonly Lock _lock = new();
         private int _lastLength;

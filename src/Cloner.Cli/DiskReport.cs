@@ -77,6 +77,12 @@ internal static class DiskReport
         {
             output.WriteLine($"  Sin asignar: {Size(disk.UnallocatedBytes)}");
         }
+
+        // Huecos donde puede ir la copia de una partición (clone-part … --at <MiB>).
+        foreach (var region in FreeSpace.Find(disk))
+        {
+            output.WriteLine($"  Espacio libre: {Size(region.SizeBytes)} a partir de {(region.Offset / FreeSpace.MiB).ToString("N0", Culture)} MiB");
+        }
     }
 
     private static void WritePartitions(TextWriter output, IReadOnlyList<PartitionInfo> partitions)

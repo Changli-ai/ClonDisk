@@ -14,6 +14,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IBootRepairService? _bootRepair;
     private readonly IDiskPreparationService? _preparation;
     private readonly IBootTransferService? _bootTransfer;
+    private readonly IPartitionCloneService? _partitionService;
     private IReadOnlyList<DiskInfo> _disks = [];
     private int? _hostDisk;
 
@@ -22,7 +23,8 @@ public sealed partial class MainViewModel : ObservableObject
         ICloneService cloneService,
         IBootRepairService? bootRepair = null,
         IDiskPreparationService? preparation = null,
-        IBootTransferService? bootTransfer = null)
+        IBootTransferService? bootTransfer = null,
+        IPartitionCloneService? partitionService = null)
     {
         ArgumentNullException.ThrowIfNull(inventory);
         ArgumentNullException.ThrowIfNull(cloneService);
@@ -31,6 +33,7 @@ public sealed partial class MainViewModel : ObservableObject
         _bootRepair = bootRepair;
         _preparation = preparation;
         _bootTransfer = bootTransfer;
+        _partitionService = partitionService ?? cloneService as IPartitionCloneService;
         SelectedNav = NavItem.All[0];
         DiskCopy = new CopyPanelViewModel(
             "Clonar un disco",
@@ -46,7 +49,11 @@ public sealed partial class MainViewModel : ObservableObject
             () => _disks,
             (title, choices) => PickDisk?.Invoke(title, choices),
             StartWizardAsync);
+        PartitionCopy = new PartitionPanelViewModel(() => _disks, () => _hostDisk, OpenPartitionWizard);
     }
+
+    /// <summary>Pantalla «Partición»: copiar una partición a otro disco (RF-15).</summary>
+    public PartitionPanelViewModel PartitionCopy { get; }
 
     public IReadOnlyList<NavItem> NavItems { get; } = NavItem.All;
 
@@ -74,7 +81,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsWizardOpen), nameof(IsCloneRunning), nameof(CanNavigate))]
-    public partial CloneViewModel? ActiveWizard { get; set; }
+    public partial WizardViewModel? ActiveWizard { get; set; }
 
     public bool IsWizardOpen => ActiveWizard is not null;
 
@@ -84,7 +91,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>La barra lateral se bloquea mientras se clona, para no perder de vista el progreso.</summary>
     public bool CanNavigate => !IsCloneRunning;
 
-    partial void OnActiveWizardChanged(CloneViewModel? oldValue, CloneViewModel? newValue)
+    partial void OnActiveWizardChanged(WizardViewModel? oldValue, WizardViewModel? newValue)
     {
         if (oldValue is not null)
         {
@@ -101,7 +108,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnWizardPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(CloneViewModel.IsRunning) or nameof(CloneViewModel.Stage))
+        if (e.PropertyName is nameof(WizardViewModel.IsRunning) or nameof(WizardViewModel.Stage))
         {
             OnPropertyChanged(nameof(IsCloneRunning));
             OnPropertyChanged(nameof(CanNavigate));
@@ -139,6 +146,16 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         ActiveWizard = new CloneViewModel(_cloneService, _disks, source, CloneDialogs, target, _hostDisk);
+    }
+
+    private void OpenPartitionWizard(PartitionCloneRequest request, PlaceChoice source, PlaceChoice target)
+    {
+        if (CloneDialogs is null || IsCloneRunning || _partitionService is null)
+        {
+            return;
+        }
+
+        ActiveWizard = new PartitionCloneViewModel(_partitionService, request, source, target, CloneDialogs);
     }
 
     /// <summary>La ventana lo asigna: pregunta (sí o no) antes de reparar el arranque de un disco.</summary>
@@ -351,6 +368,7 @@ public sealed partial class MainViewModel : ObservableObject
             CloneCommand.NotifyCanExecuteChanged();
             DiskCopy.Refresh();
             SystemCopy.Refresh();
+            PartitionCopy.Refresh();
         }
         catch (DiskInventoryException ex)
         {

@@ -29,6 +29,12 @@ switch (command)
     case "clone":
         return await CloneCommand.RunAsync(args, execute: true);
 
+    case "plan-part":
+        return await PartitionCommand.RunAsync(args, execute: false);
+
+    case "clone-part":
+        return await PartitionCommand.RunAsync(args, execute: true);
+
     case "repair-boot":
         return await RepairBootCommand.RunAsync(args);
 
@@ -78,6 +84,17 @@ void WriteHelp(TextWriter output)
     output.WriteLine("                              medias del mismo origen (por defecto, la copia archivo a");
     output.WriteLine("                              archivo se reanuda donde se quedó).");
     output.WriteLine("      --virtual-only          Solo admite destinos virtuales (VHD/VHDX), para pruebas.");
+    output.WriteLine("  plan-part <disco>:<n> <destino>[:<m>]");
+    output.WriteLine("                              Muestra qué haría copiar una partición, sin escribir nada.");
+    output.WriteLine("  clone-part <disco>:<n> <destino>[:<m>]");
+    output.WriteLine("                              Copia la partición n del disco a otro disco: a su espacio libre");
+    output.WriteLine("                              (una partición nueva) o, con «:<m>», en lugar de su partición de");
+    output.WriteLine("                              datos m, que se borra. Si la copia es más pequeña, se copia");
+    output.WriteLine("                              archivo a archivo; si es mayor, se amplía. Pide confirmación.");
+    output.WriteLine("      --at <MiB>              Usa el espacio libre que empieza ahí (el que muestra «list»);");
+    output.WriteLine("                              por defecto, el mayor.");
+    output.WriteLine("      --fill                  Ocupa todo ese espacio libre en lugar del tamaño del origen.");
+    output.WriteLine("      --sector / --no-verify / --virtual-only   Como en «clone».");
     output.WriteLine("  repair-boot <disco>        Rehace el arranque de un clon de Windows que no arranca (por");
     output.WriteLine("                              ejemplo, 0xc000000e): lo pone en línea, corrige la letra C:");
     output.WriteLine("                              en su registro y ejecuta bcdboot. No borra datos.");
