@@ -14,7 +14,7 @@ programas y ajustes.
 > desactivar). Su código está publicado aquí bajo la licencia **GPL-3.0**: puedes leerlo,
 > compilarlo, modificarlo y compartirlo.
 
-> **Estado: en desarrollo (versión 0.1.7).** El clonado ya funciona y está probado con discos
+> **Estado: en desarrollo (versión 0.1.8).** El clonado ya funciona y está probado con discos
 > virtuales y en equipos reales: un clon del disco del sistema ya ha arrancado Windows en hardware
 > real. Aún falta confirmarlo en más casos y varias funciones están por hacer (ver
 > [Hoja de ruta](#hoja-de-ruta)). Úsalo con copia de seguridad de lo importante.
@@ -29,6 +29,7 @@ programas y ajustes.
 | **Migrar Windows a un SSD** | Copia la instalación de Windows de un HDD a un SSD (o de un SSD a otro) sin reinstalar. |
 | **Pasar a un disco más pequeño** | Si los datos caben, reduce las particiones y copia el contenido para que entre en un SSD menor. |
 | **Cambiar entre BIOS y UEFI** | Convierte la tabla del clon entre MBR y GPT y rehace el arranque de Windows. |
+| **Copiar una sola partición** | Lleva una partición a otro disco o a una unidad externa: a su espacio libre o en lugar de una de sus particiones de datos. |
 | **Tener un repuesto inmediato** | Mantén un clon completo que puede sustituir al original si falla, sin restaurar nada. |
 
 ## Características
@@ -56,6 +57,10 @@ programas y ajustes.
 - **Arranque propio del clon:** si tu Windows arranca desde la partición EFI (o la activa) de otro
   disco, el clon recibe su propio arranque —una partición EFI nueva, la suya rehecha o, en MBR, la
   de Windows como activa— para que arranque solo, sin depender de ese otro disco.
+- **Clonar una partición:** copia una sola partición a otro disco, sin tocar el resto: a un
+  **espacio libre**, donde crea una partición nueva, o **en lugar de una partición de datos**, que
+  se borra. Si el sitio es mayor, amplía la copia; si es menor y los datos caben, la copia archivo a
+  archivo. Si cancelas, el espacio libre vuelve a quedar libre.
 
 ### Seguridad de tus datos
 - **El disco de origen nunca se escribe:** se abre siempre en solo lectura.
@@ -129,7 +134,9 @@ puede avisar al abrirlo: «Más información» → «Ejecutar de todas formas».
 
 ### Interfaz (`ClonDisk.exe`)
 1. Abre ClonDisk y acepta el aviso de permisos de Windows.
-2. Elige **Disco** (cualquier disco) o **Sistema** (el disco de Windows en uso, ya preseleccionado).
+2. Elige **Disco** (cualquier disco), **Sistema** (el disco de Windows en uso, ya preseleccionado)
+   o **Partición** (una sola partición, que se copia al espacio libre o a una partición de datos de
+   otro disco).
 3. Elige los discos en las tarjetas de origen y destino (con uno de los discos sugeridos o con
    **+**, que abre la lista completa) y pulsa **Siguiente**. Los discos con candado no se pueden
    usar como destino.
@@ -148,6 +155,8 @@ Desde una consola de administrador:
 clondisk-cli list                    # discos y particiones (solo lectura)
 clondisk-cli plan 0 1                # qué haría un clonado del disco 0 al 1, sin escribir nada
 clondisk-cli clone 0 1               # clona; pide escribir BORRAR para confirmar
+clondisk-cli plan-part 0:4 1         # qué haría copiar la partición 4 del disco 0 al espacio libre del 1
+clondisk-cli clone-part 0:4 1        # la copia; pide COPIAR (con 1:2, sustituye la partición 2 y pide BORRAR)
 clondisk-cli repair-boot 1           # rehace el arranque de un clon; pide escribir REPARAR
 clondisk-cli own-boot 0              # el Windows en uso arranca desde su disco; pide ARRANQUE
 clondisk-cli prepare 2               # limpia el disco 2 y crea una partición NTFS; pide BORRAR
@@ -166,7 +175,11 @@ Opciones de `plan` y `clone`:
 | `--restart` | Empieza de cero aunque el destino tenga un clonado anterior a medias (por defecto se reanuda). |
 | `--virtual-only` | Solo admite discos virtuales (VHD/VHDX), para pruebas. |
 
-Códigos de salida de `clone`: 0 correcto, 1 argumentos, 3 bloqueado por las reglas de seguridad,
+Opciones de `plan-part` y `clone-part`: `--at <MiB>` elige el espacio libre que empieza ahí (el que
+muestra `list`; por defecto, el mayor), `--fill` lo ocupa entero y, como en `clone`, `--sector`,
+`--no-verify` y `--virtual-only`.
+
+Códigos de salida de `clone` y `clone-part`: 0 correcto, 1 argumentos, 3 bloqueado por las reglas de seguridad,
 4 cancelado, 5 fallo, 6 verificación fallida.
 
 ## Compilar desde el código
@@ -220,7 +233,7 @@ tests/
 | 3 | Disco del sistema en caliente (VSS) y copia inteligente | Hecho; falta confirmar que el clon arranca |
 | 4 | Ampliar particiones, alinear e identificadores nuevos | Hecho; falta confirmar el arranque |
 | 5 | Destino más pequeño y conversión MBR ↔ GPT | Hecho; falta confirmar el arranque |
-| 6 | Clonar una sola partición | Pendiente |
+| 6 | Clonar una sola partición | Hecho; probado con discos virtuales |
 | 7 | Modo rescate para discos con sectores dañados | Pendiente |
 | 8 | USB de arranque de emergencia (WinPE) | Pendiente |
 | 9 | Preparar el clon para otro equipo con hardware distinto | Pendiente |
@@ -228,12 +241,11 @@ tests/
 | 11 | Migración a un Windows 11 nuevo con tus datos y programas | Pendiente |
 | 12 | Clonación por red | Pendiente |
 
-También está pendiente poder **reanudar** un clonado cancelado.
-
 ## Limitaciones conocidas
 
 - **Clonar borra todo el disco de destino.** Revisa bien cuál eliges.
-- Aún **no se ha comprobado que un clon del disco del sistema arranque**; está en pruebas.
+- Un clon del disco del sistema ya ha arrancado Windows en hardware real, pero aún falta
+  comprobar que arranca **sin «Reparar el arranque»** en más casos; está en pruebas.
 - Leído desde una instantánea, un volumen con **BitLocker** queda **sin cifrar** en el clon: vuelve
   a activar el cifrado después.
 - Al reducir una partición, los archivos cifrados con **EFS** no se copian, y los de paginación e

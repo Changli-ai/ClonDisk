@@ -32,7 +32,7 @@
     "description": "Programa gratis y de código abierto para clonar discos duros y SSD en Windows 10 y 11, incluido el disco del sistema en uso.",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "Windows 10, Windows 11",
-    "softwareVersion": "0.1.7",
+    "softwareVersion": "0.1.8",
     "inLanguage": "es",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://changli-ai.github.io/ClonDisk/",
@@ -61,6 +61,8 @@
         "acceptedAnswer": { "@type": "Answer", "text": "Sí, si los datos ocupados caben. ClonDisk reduce las particiones de datos y copia su contenido; si no caben, te dice qué tamaño mínimo necesitas." } },
       { "@type": "Question", "name": "¿Se borra el disco de destino?",
         "acceptedAnswer": { "@type": "Answer", "text": "Sí, clonar sustituye todo el contenido del disco de destino. Antes de escribir, ClonDisk muestra todo lo que se va a borrar y pide confirmarlo. El disco de origen nunca se modifica." } },
+      { "@type": "Question", "name": "¿Puedo clonar una sola partición?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Sí. En la sección Partición eliges una partición y la copias a otro disco o a una unidad externa: a su espacio libre, como partición nueva, o en lugar de una de sus particiones de datos. Las demás particiones del destino no se tocan." } },
       { "@type": "Question", "name": "¿Funciona en Windows 11?",
         "acceptedAnswer": { "@type": "Answer", "text": "Sí, funciona en Windows 10 (22H2) y Windows 11 de 64 bits, con discos SATA, M.2, NVMe y USB." } }
     ]
@@ -329,7 +331,7 @@
 <main id="inicio">
   <div class="portada">
     <div class="contenedor">
-      <a class="novedad" href="#caracteristicas"><b>Nuevo</b> Versión 0.1.7: continúa un clonado cancelado y avisa de versiones nuevas</a>
+      <a class="novedad" href="#caracteristicas"><b>Nuevo</b> Versión 0.1.8: clona una sola partición a otro disco</a>
       <h1>Clona tu disco gratis.<br><span class="degradado">Cambias el disco y todo sigue igual.</span></h1>
       <p class="lema">
         ClonDisk copia un disco duro o un SSD entero a otro disco, incluido el disco donde está
@@ -343,7 +345,7 @@
         </a>
         <a class="boton secundario grande" href="#como-clonar">Ver cómo funciona</a>
       </div>
-      <p class="nota-version">Versión 0.1.7 de prueba · Windows 10 y 11 de 64 bits · No requiere instalación</p>
+      <p class="nota-version">Versión 0.1.8 de prueba · Windows 10 y 11 de 64 bits · No requiere instalación</p>
       <div class="sellos">
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Gratis para siempre</span>
         <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Sin anuncios ni registro</span>
@@ -392,8 +394,8 @@
         </article>
         <article class="tarjeta">
           <div class="icono verde"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h6M17 12h.01"/></svg></div>
-          <h3>Clonar discos de datos</h3>
-          <p>Copia discos internos o externos por USB, entre HDD y SSD en cualquier combinación.</p>
+          <h3>Clonar discos y particiones</h3>
+          <p>Copia discos internos o externos por USB, entre HDD y SSD, o solo una partición al espacio libre de otro disco.</p>
         </article>
       </div>
     </div>
@@ -564,7 +566,7 @@
       </div>
       <div class="descarga">
         <table class="req">
-          <tr><th>Versión</th><td>0.1.7 (versión de prueba)</td></tr>
+          <tr><th>Versión</th><td>0.1.8 (versión de prueba)</td></tr>
           <tr><th>Sistema</th><td>Windows 10 (22H2) o Windows 11, de 64 bits</td></tr>
           <tr><th>Permisos</th><td>Administrador (la aplicación los pide al abrirse)</td></tr>
           <tr><th>Discos</th><td>HDD y SSD: SATA, M.2, NVMe y USB, con tabla MBR o GPT</td></tr>
@@ -608,6 +610,10 @@
       <details>
         <summary>¿Se borra el disco de destino?</summary>
         <p>Sí: clonar sustituye todo lo que tenga el disco de destino. Antes de escribir, ClonDisk te muestra todas las particiones que se perderán y pide tu confirmación. El disco de origen nunca se modifica.</p>
+      </details>
+      <details>
+        <summary>¿Puedo clonar una sola partición?</summary>
+        <p>Sí. En la sección «Partición» eliges la partición que quieres copiar y dónde va, en otro disco o en una unidad externa: en su espacio libre, como partición nueva, o en lugar de una de sus particiones de datos, que se borra. Las demás particiones del destino no se tocan.</p>
       </details>
       <details>
         <summary>¿Qué pasa con BitLocker?</summary>
